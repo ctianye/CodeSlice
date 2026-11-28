@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { ReactNode } from 'react'
 import type { Citation, Note, Project, RevisionScope } from '../types'
 import { usePersistedState } from '../hooks/useAsync'
+import { DEFAULT_CODE_FONT_SIZE, clampCodeFontSize } from '../lib/codeFont'
 
 export type AppTheme = 'dark' | 'light'
 
@@ -208,6 +209,12 @@ interface AppState {
   theme: AppTheme
   setTheme: (theme: AppTheme) => void
   /**
+   * Code-editor font size in px. Shared by the main editor and diffs so a
+   * Ctrl/Cmd+wheel zoom survives switching files and restarts.
+   */
+  codeFontSize: number
+  zoomCodeFontSize: (delta: number) => void
+  /**
    * The scope every panel reads from: the work tree, or one pinned commit.
    *
    * A branch is only an entry point — switching to it resolves its tip to a full
@@ -253,6 +260,16 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
   const [refreshKey, setRefreshKey] = useState(0)
   const [conversationFocusNonce, setConversationFocusNonce] = useState(0)
   const [theme, setTheme] = usePersistedState<AppTheme>('codeslice.theme', 'light')
+  const [storedCodeFontSize, setStoredCodeFontSize] = usePersistedState<number>(
+    'codeslice.codeFontSize',
+    DEFAULT_CODE_FONT_SIZE,
+  )
+  const codeFontSize = clampCodeFontSize(storedCodeFontSize)
+  const zoomCodeFontSize = useCallback(
+    (delta: number) =>
+      setStoredCodeFontSize((prev) => clampCodeFontSize(clampCodeFontSize(prev) + delta)),
+    [setStoredCodeFontSize],
+  )
   const [storedSidebarTab, setSidebarTabState] = usePersistedState<SidebarTab>('codeslice.sidebarTab', 'files')
   /**
    * The tab id is persisted, so a build that once had a now-removed tab can
@@ -738,6 +755,8 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
       clearGraphAsk,
       theme,
       setTheme,
+      codeFontSize,
+      zoomCodeFontSize,
       revision,
       setRevision,
       activeDiff,
@@ -788,6 +807,8 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
       clearGraphAsk,
       theme,
       setTheme,
+      codeFontSize,
+      zoomCodeFontSize,
       revision,
       setRevision,
       activeDiff,

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import * as api from './api'
 import { usePersistedState } from './hooks/useAsync'
 import { ChatPane } from './components/ChatPane'
@@ -39,6 +39,7 @@ export function App(): ReactNode {
     activeGraphScope,
     tabs,
     activeTabIndex,
+    codeFontSize,
   } = useApp()
   const graphTabActive = tabs[activeTabIndex]?.kind === 'graph'
   const activeTab = tabs[activeTabIndex]
@@ -48,6 +49,28 @@ export function App(): ReactNode {
   const [snippet, setSnippet] = useState<SnippetSelection | null>(null)
   const [sidebarEpoch, setSidebarEpoch] = useState(0)
   const [terminalOpen, setTerminalOpen] = usePersistedState('codeslice.terminalOpen', false)
+  const [codeFontHint, setCodeFontHint] = useState<number | null>(null)
+  const lastCodeFontSize = useRef(codeFontSize)
+  const codeFontHintTimer = useRef<number | null>(null)
+
+  // Mirror VS Code's transient font-size badge so Ctrl/Cmd+wheel has feedback.
+  useEffect(() => {
+    if (lastCodeFontSize.current === codeFontSize) return
+    lastCodeFontSize.current = codeFontSize
+    setCodeFontHint(codeFontSize)
+    if (codeFontHintTimer.current !== null) window.clearTimeout(codeFontHintTimer.current)
+    codeFontHintTimer.current = window.setTimeout(() => {
+      setCodeFontHint(null)
+      codeFontHintTimer.current = null
+    }, 1200)
+  }, [codeFontSize])
+
+  useEffect(
+    () => () => {
+      if (codeFontHintTimer.current !== null) window.clearTimeout(codeFontHintTimer.current)
+    },
+    [],
+  )
 
   const [sidebarWidth, setSidebarWidth] = usePersistedState('codeslice.sidebarWidth', 268)
   const [chatWidth, setChatWidth] = usePersistedState('codeslice.chatWidth', 430)
@@ -165,6 +188,11 @@ export function App(): ReactNode {
             ) : (
               <CodePane onAskSelection={setSnippet} onOpenFile={openFileList} />
             )}
+            {codeFontHint !== null ? (
+              <div className="code-font-hint" role="status">
+                代码字号 {codeFontHint}px
+              </div>
+            ) : null}
           </div>
           {/* The terminal docks under the editor, not under the whole shell: it
               is about the code the editor is showing. */}
