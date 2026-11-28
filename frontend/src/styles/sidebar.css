@@ -288,6 +288,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  /* The row is a button, which resets line-height to 1. Without a line box tall
+     enough for the descenders, `overflow: hidden` clips g/y/p so names read
+     like "reqistry". */
+  line-height: 1.55;
 }
 
 .tree-node.dirty .label::after {

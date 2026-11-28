@@ -15,6 +15,29 @@
   flex-direction: column;
   min-height: 0;
   min-width: 0;
+  position: relative;
+}
+
+.code-font-hint {
+  position: absolute;
+  right: 16px;
+  bottom: 48px;
+  z-index: 30;
+  padding: 5px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--bg-elevated);
+  color: var(--text-dim);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  box-shadow: var(--shadow-2);
+  pointer-events: none;
+  animation: code-font-hint-in 120ms var(--ease, ease-out);
+}
+
+@keyframes code-font-hint-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 .editor-tabs {

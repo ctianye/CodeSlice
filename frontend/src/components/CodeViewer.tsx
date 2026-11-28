@@ -1,7 +1,8 @@
 import Editor, { loader } from '@monaco-editor/react'
 import type { editor as MonacoEditor } from 'monaco-editor'
 import type { ReactNode } from 'react'
-import { memo } from 'react'
+import { memo, useEffect, useRef } from 'react'
+import { attachCodeFontWheelZoom, codeLineHeight } from '../lib/codeFont'
 import { useApp } from '../state/AppState'
 import { registerCodeNavigation } from './editor/codeNavigation'
 
@@ -41,7 +42,15 @@ export const CodeViewer = memo(function CodeViewer({
   readOnly = true,
   onChange,
 }: CodeViewerProps): ReactNode {
-  const { theme } = useApp()
+  const { theme, codeFontSize, zoomCodeFontSize } = useApp()
+  const detachWheelZoom = useRef<(() => void) | null>(null)
+  useEffect(
+    () => () => {
+      detachWheelZoom.current?.()
+      detachWheelZoom.current = null
+    },
+    [],
+  )
   // Read-only mode stays controlled (the pane swaps files in place). Writable
   // mode switches to an uncontrolled buffer so typing is never overwritten.
   const buffer = readOnly ? { value } : { defaultValue: value }
@@ -98,8 +107,8 @@ export const CodeViewer = memo(function CodeViewer({
         scrollBeyondLastLine: false,
         fontFamily: "'Cascadia Code', 'JetBrains Mono', Consolas, 'Courier New', monospace",
         fontLigatures: true,
-        fontSize: 12.5,
-        lineHeight: 21,
+        fontSize: codeFontSize,
+        lineHeight: codeLineHeight(codeFontSize),
         renderWhitespace: 'selection',
         smoothScrolling: true,
         cursorBlinking: 'smooth',
@@ -165,7 +174,14 @@ export const CodeViewer = memo(function CodeViewer({
           },
         })
       }}
-      onMount={(instance) => onMountEditor?.(instance)}
+      onMount={(instance) => {
+        const node = instance.getDomNode()
+        if (node) {
+          detachWheelZoom.current?.()
+          detachWheelZoom.current = attachCodeFontWheelZoom(node, zoomCodeFontSize)
+        }
+        onMountEditor?.(instance)
+      }}
       loading={<div className="editor-placeholder">正在加载编辑器…</div>}
     />
   )

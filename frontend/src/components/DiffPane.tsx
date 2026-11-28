@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { useCallback, useEffect, useRef } from 'react'
 import * as api from '../api'
 import { useAsync } from '../hooks/useAsync'
+import { attachCodeFontWheelZoom, codeLineHeight } from '../lib/codeFont'
 import { useApp } from '../state/AppState'
 import type { EditorTab } from '../state/AppState'
 import { ErrorNote, Loading } from './Feedback'
@@ -22,7 +23,7 @@ type DiffTab = Extract<EditorTab, { kind: 'diff' }>
  * the modified side after mount.
  */
 export function DiffPane({ tab }: { tab: DiffTab }): ReactNode {
-  const { project, theme } = useApp()
+  const { project, theme, codeFontSize, zoomCodeFontSize } = useApp()
   const projectId = project?.id ?? null
   const pair = useAsync(
     (signal) => (projectId ? api.getScmPair(projectId, tab.path, tab.rev, signal) : Promise.resolve(null)),
@@ -32,7 +33,16 @@ export function DiffPane({ tab }: { tab: DiffTab }): ReactNode {
 
   const editorRef = useRef<MonacoEditor.IStandaloneDiffEditor | null>(null)
   const decorationRef = useRef<string[]>([])
+  const detachWheelZoom = useRef<(() => void) | null>(null)
   const highlight = tab.highlight
+
+  useEffect(
+    () => () => {
+      detachWheelZoom.current?.()
+      detachWheelZoom.current = null
+    },
+    [],
+  )
 
   const applyHighlight = useCallback(() => {
     const editor = editorRef.current
@@ -98,6 +108,11 @@ export function DiffPane({ tab }: { tab: DiffTab }): ReactNode {
               theme={theme === 'dark' ? 'codeslice-dark' : 'codeslice-light'}
               onMount={(editor) => {
                 editorRef.current = editor
+                const node = editor.getContainerDomNode()
+                if (node) {
+                  detachWheelZoom.current?.()
+                  detachWheelZoom.current = attachCodeFontWheelZoom(node, zoomCodeFontSize)
+                }
                 applyHighlight()
               }}
               options={{
@@ -112,6 +127,8 @@ export function DiffPane({ tab }: { tab: DiffTab }): ReactNode {
                 automaticLayout: true,
                 diffWordWrap: 'on',
                 ignoreTrimWhitespace: false,
+                fontSize: codeFontSize,
+                lineHeight: codeLineHeight(codeFontSize),
               }}
             />
           </div>
