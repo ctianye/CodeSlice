@@ -26,7 +26,7 @@ from typing import Any
 
 from app.core.errors import AppError, InvalidInput, NotFound
 from app.models import config as model_config
-from app.services import notes_index, paths
+from app.services import notes_index, paths, textio
 from app.storage import repo
 
 MAX_ANSWER_CHARS = 8000
@@ -385,10 +385,10 @@ def _read_range(root: Path, rel: str, start: int, end: int) -> str | None:
         return None
     if not path.is_file():
         return None
-    try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
+    text = textio.read_text_str(path)
+    if text is None:
         return None
+    lines = text.splitlines()
     if start > len(lines):
         return None
     end = min(max(end, start), start + MAX_REF_LINES - 1, len(lines))

@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from app.core.errors import InvalidInput, NotFound
-from app.services import git_service, paths
+from app.services import git_service, paths, textio
 from app.storage import repo
 
 
@@ -39,10 +39,10 @@ def extract_snippet(root: Path, rel: str, start_line: int, end_line: int) -> str
         return None
     if not path.is_file():
         return None
-    try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
+    text = textio.read_text_str(path)
+    if text is None:
         return None
+    lines = text.splitlines()
     start = max(1, int(start_line))
     end = min(len(lines), int(end_line))
     if start > len(lines):
@@ -107,6 +107,47 @@ def _find_block(lines: list[str], snippet: str | None) -> int | None:
     return None
 
 
+def rebase_legacy(project_id: int) -> dict[str, int]:
+    """Re-snapshot anchors captured while GBK sources decoded to U+FFFD.
+
+    Anchors created before the encoding fix hold mojibake text and a hash of it,
+    so no amount of re-reading can verify them: the block never matches. There is
+    no trustworthy baseline to compare against, so the recorded range is treated
+    as still correct and re-snapshotted from the work tree. That keeps the quote
+    the user actually pointed at readable instead of reporting a change that
+    never happened; an anchor whose lines really moved is corrected by the
+    normal resolution pass right after.
+    """
+    project = repo.get_project(project_id)
+    if project is None:
+        return {"rebased": 0, "unresolved": 0}
+    try:
+        root = paths.resolve_root(project["path"])
+    except Exception:
+        return {"rebased": 0, "unresolved": 0}
+
+    stats = {"rebased": 0, "unresolved": 0}
+    for anchor in repo.list_anchors(project_id):
+        snippet = anchor["snippet"] or ""
+        if "\ufffd" not in snippet:
+            continue
+        fresh = extract_snippet(root, anchor["file_path"], anchor["start_line"], anchor["end_line"])
+        if not fresh:
+            stats["unresolved"] += 1
+            continue
+        repo.update_anchor(
+            anchor["id"],
+            status="unchanged",
+            snippet=fresh,
+            code_hash=_hash(fresh),
+            checked_at=_now(),
+            resolved_commit=None,
+            resolved_status=None,
+        )
+        stats["rebased"] += 1
+    return stats
+
+
 def refresh(project_id: int) -> dict[str, int]:
     project = repo.get_project(project_id)
     if project is None:
@@ -114,6 +155,7 @@ def refresh(project_id: int) -> dict[str, int]:
     root = paths.resolve_root(project["path"])
     stats = {"updated": 0, "deleted": 0, "moved": 0, "unchanged": 0, "historical": 0}
     has_git = git_service.is_repo(root)
+    rebase_legacy(project_id)
 
     for anchor in repo.list_anchors(project_id):
         rel = anchor["file_path"]
@@ -126,10 +168,7 @@ def refresh(project_id: int) -> dict[str, int]:
             path = None
         text = ""
         if path is not None and path.is_file():
-            try:
-                text = path.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                text = ""
+            text = textio.read_text_str(path) or ""
         lines = text.splitlines() if text else []
 
         # 1. the work tree, at the recorded range

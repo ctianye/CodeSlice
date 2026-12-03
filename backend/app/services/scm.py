@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from app.indexing.languages import detect_language
-from app.services import git_service, paths
+from app.services import git_service, paths, textio
 
 FILE_LIMIT = 2_000
 FILE_MAX_BYTES = 2 * 1024 * 1024
@@ -266,7 +266,8 @@ def worktree_changes(root: Path) -> dict[str, Any]:
                 else:
                     data = target.read_bytes()
                     binary = paths.looks_binary(data)
-                    text = "" if binary else data.decode("utf-8", errors="replace")
+                    decoded = None if binary else textio.decode_text(data, allow_legacy=textio.is_text_name(path))
+                    text = decoded[0] if decoded else ""
                     counts = (_count(text), 0)
             except (OSError, ValueError):
                 counts = (0, 0)
@@ -318,10 +319,11 @@ def _read_worktree(root: Path, rel: str) -> tuple[bytes | None, bool]:
         return None, False
 
 
-def _decode(raw: bytes | None) -> str | None:
+def _decode(raw: bytes | None, name: str) -> str | None:
     if raw is None:
         return None
-    return raw.decode("utf-8", errors="replace")
+    decoded = textio.decode_text(raw, allow_legacy=textio.is_text_name(name))
+    return decoded[0] if decoded else None
 
 
 def file_pair(root: Path, rev: str | None, rel_path: str) -> dict[str, Any]:
@@ -358,8 +360,8 @@ def file_pair(root: Path, rev: str | None, rel_path: str) -> dict[str, Any]:
     old_binary = _binary(old_raw)
     new_binary = _binary(new_raw)
     binary = bool(old_binary or new_binary)
-    old_text = "" if binary or old_raw is None else _decode(old_raw) or ""
-    new_text = "" if binary or new_raw is None else _decode(new_raw) or ""
+    old_text = "" if binary or old_raw is None else _decode(old_raw, rel) or ""
+    new_text = "" if binary or new_raw is None else _decode(new_raw, rel) or ""
     truncated = bool(
         (old_raw is not None and len(old_raw) > FILE_MAX_BYTES)
         or (new_raw is not None and len(new_raw) > FILE_MAX_BYTES)

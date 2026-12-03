@@ -18,8 +18,8 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
-from app.services import git_service, paths
 from app.core.errors import InvalidInput
+from app.services import git_service, paths, textio
 
 STATUS_UNCHANGED = "unchanged"
 STATUS_MOVED = "moved"
@@ -61,6 +61,14 @@ def _find(lines: list[str], reference: dict[str, Any]) -> int | None:
     return None
 
 
+def _history_lines(raw: bytes | None, path: str) -> list[str] | None:
+    """Lines of a blob at some commit, decoded the same way as the work tree."""
+    if raw is None:
+        return None
+    decoded = textio.decode_text(raw, allow_legacy=textio.is_text_name(path))
+    return decoded[0].splitlines() if decoded else None
+
+
 def resolve_refs(root: Path, refs: list[dict[str, Any]], rev: str) -> list[dict[str, Any]]:
     """Each reference's status *inside this commit*, without touching the work tree."""
     out: list[dict[str, Any]] = []
@@ -74,7 +82,7 @@ def resolve_refs(root: Path, refs: list[dict[str, Any]], rev: str) -> list[dict[
 
         if path not in cache:
             raw = git_service.show_bytes(root, rev, path, max_bytes=2 * 1024 * 1024)
-            cache[path] = raw.decode("utf-8", errors="replace").splitlines() if raw is not None else None
+            cache[path] = _history_lines(raw, path)
         lines = cache[path]
         if lines is None:
             status = STATUS_DELETED
@@ -90,7 +98,7 @@ def resolve_refs(root: Path, refs: list[dict[str, Any]], rev: str) -> list[dict[
                 if base:
                     raw = git_service.show_bytes(root, str(base), path, max_bytes=2 * 1024 * 1024)
                     if raw is not None:
-                        base_lines = raw.decode("utf-8", errors="replace").splitlines()
+                        base_lines = _history_lines(raw, path) or []
                         if _matches(reference, base_lines, int(reference.get("start_line") or 1), int(reference.get("end_line") or 1)):
                             status = STATUS_HISTORICAL
                             resolved_commit = str(base)
@@ -117,10 +125,8 @@ def _worktree_lines(root: Path, path: str) -> list[str] | None:
         return None
     if not resolved.is_file():
         return None
-    try:
-        return resolved.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return None
+    text = textio.read_text_str(resolved)
+    return text.splitlines() if text is not None else None
 
 
 def resolve_refs_worktree(root: Path, refs: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -164,7 +170,7 @@ def resolve_refs_worktree(root: Path, refs: list[dict[str, Any]]) -> list[dict[s
                 if has_git and base:
                     raw = git_service.show_bytes(root, str(base), path, max_bytes=2 * 1024 * 1024)
                     if raw is not None:
-                        base_lines = raw.decode("utf-8", errors="replace").splitlines()
+                        base_lines = _history_lines(raw, path) or []
                         recorded_start = int(reference.get("start_line") or 1)
                         recorded_end = int(reference.get("end_line") or recorded_start)
                         if _matches(reference, base_lines, recorded_start, recorded_end):

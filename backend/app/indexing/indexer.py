@@ -24,13 +24,17 @@ from app.indexing.chunker import chunk_file
 from app.indexing.languages import detect_language
 from app.models import embeddings as emb
 from app.retrieval import tokenize
-from app.services import notes_index, paths
+from app.services import anchors, notes_index, paths, textio
 from app.storage import repo
 
 log = logging.getLogger(__name__)
 
 MAX_FILE_BYTES = 1_500_000
-CHUNK_FORMAT_VERSION = 2
+# v3: text is now decoded with the legacy-encoding probe, so GBK sources index
+# real Chinese instead of U+FFFD. Bumping the version makes every stored digest
+# look stale, which re-chunks the existing corpus on the next run without asking
+# the user to force a rebuild.
+CHUNK_FORMAT_VERSION = 3
 _JOB_LOCK = threading.Lock()
 _ACTIVE_JOBS: dict[int, int] = {}
 _RERUN_REQUESTED: set[int] = set()
@@ -86,25 +90,11 @@ def _read_text(path: Path) -> str | None:
     The index used to accept anything that decoded with ``errors="replace"``, so
     bundled binaries (``app.asar``, ``v8_context_snapshot.bin``, extension-less
     executables) became chunks of U+FFFD. A single such chunk is enough to blow an
-    embedding batch past the model's context and fail the whole run, so they are
-    rejected here instead of downstream.
+    embedding batch past the model's context. Legacy GBK sources are real text,
+    though: they are decoded here instead of being indexed as replacement
+    characters, so search hits Chinese comments again.
     """
-    try:
-        data = path.read_bytes()
-    except OSError:
-        return None
-    if paths.looks_binary(data):
-        return None
-    try:
-        return data.decode("utf-8")
-    except UnicodeDecodeError:
-        text = data.decode("utf-8", "replace")
-        bad = text.count("\ufffd")
-        # A legacy-encoded source file has a handful of stray replacements; a
-        # binary blob is mostly garbage. Only the latter is dropped.
-        if bad and bad > max(8, len(text) // 100):
-            return None
-        return text
+    return textio.read_text_str(path)
 
 
 def clear_index(project_id: int) -> None:
@@ -149,6 +139,15 @@ def index_project(project_id: int, job_id: int | None = None, force: bool = Fals
 
     progress(1, "扫描文件…")
     files = list(_iter_files(root))
+    # Anchors captured before the encoding fix quote mojibake and can never
+    # verify. Re-snapshot them here rather than making the upgrade a manual
+    # "refresh anchors" step the user has to discover.
+    try:
+        rebased = anchors.rebase_legacy(project_id)
+        if rebased["rebased"]:
+            log.info("project %s: re-based %s legacy anchors", project_id, rebased["rebased"])
+    except Exception:
+        log.warning("project %s: anchor re-base failed", project_id, exc_info=True)
     # Always read the previous index: even a forced rebuild must be able to drop
     # rows for files that vanished or became ignored since the last run.
     existing = _existing_files(project_id)

@@ -14,7 +14,7 @@ from app.core.config import settings
 from app.core.errors import InvalidInput, NotFound
 from app.indexing.indexer import clear_index, start_index_job, stop_project_watcher, watch_project
 from app.indexing.languages import detect_language
-from app.services import git_service, paths, revisions, scm
+from app.services import git_service, paths, revisions, scm, textio
 from app.storage import repo
 
 router = APIRouter(prefix="/projects", tags=["projects"], dependencies=[])
@@ -94,27 +94,6 @@ def get_tree(
     return _build_tree(directory, root, depth)
 
 
-def _looks_binary(raw: bytes) -> bool:
-    """True when the bytes are not text a reader should see.
-
-    Known binary suffixes are handled before this; this catches extension-less
-    data (``.dat``, objects sent without a suffix) and invalid UTF-8. Decoding
-    with ``errors="replace"`` is exactly what produced the wall of replacement
-    characters in the editor, so a failed strict decode is treated as binary.
-    """
-    if not raw:
-        return False
-    sample = raw[:8192]
-    if b"\x00" in sample:
-        return True
-    try:
-        sample.decode("utf-8")
-    except UnicodeDecodeError:
-        return True
-    controls = sum(1 for byte in sample if byte < 9 or 13 < byte < 32)
-    return controls / len(sample) > 0.05
-
-
 @router.get("/{project_id}/file")
 def get_file(project: ProjectDep, _: TokenDep, path: str = Query(min_length=1)) -> dict[str, Any]:
     root = paths.resolve_root(project["path"])
@@ -129,9 +108,11 @@ def get_file(project: ProjectDep, _: TokenDep, path: str = Query(min_length=1)) 
     if not binary:
         with target.open("rb") as handle:
             raw = handle.read(settings.max_file_bytes)
-        binary = _looks_binary(raw)
-        if not binary:
-            text = raw.decode("utf-8", errors="replace")
+        decoded = textio.decode_text(raw, allow_legacy=textio.is_text_name(target.name))
+        if decoded is None or textio.has_blob_bytes(raw[:8192]):
+            binary = True
+        else:
+            text, _encoding = decoded
     rel = target.relative_to(root).as_posix()
     return {
         "path": rel,
@@ -168,15 +149,19 @@ def put_file(project: ProjectDep, _: TokenDep, body: FileWrite) -> dict[str, Any
     if target.suffix.lower() in paths.BINARY_SUFFIXES:
         raise InvalidInput("binary files are read-only")
 
-    size = len(body.content.encode("utf-8"))
+    # 以原编码写回：GBK 工程里的 .c 编辑一次不该被悄悄改成 UTF-8（会让别人的
+    # 编译器/IDE 变乱码）。新打的字符按原编码表示不了时才升级到 UTF-8。
+    data = textio.encode_for_write(target, body.content)
+
+    size = len(data)
     if size > settings.max_file_bytes:
         raise InvalidInput(f"file too large: {size} bytes")
 
     if body.expected_mtime is not None and abs(target.stat().st_mtime - body.expected_mtime) > 0.001:
         raise InvalidInput("file changed on disk since it was opened")
 
-    # newline="" 保证内容原样落盘：不做换行转换、不自动补尾换行。
-    target.write_text(body.content, encoding="utf-8", newline="")
+    # 写原始字节：不做换行转换、不自动补尾换行。
+    target.write_bytes(data)
     stat = target.stat()
     rel = target.relative_to(root).as_posix()
     repo.touch_project(project["id"])

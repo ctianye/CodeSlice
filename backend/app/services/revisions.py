@@ -23,7 +23,7 @@ from typing import Any
 from app.core.config import settings
 from app.graph.ast.languages import config_for
 from app.indexing.languages import detect_language
-from app.services import git_service, paths
+from app.services import git_service, paths, textio
 
 ARCHIVE_TIMEOUT_SECONDS = 120
 MAX_REVISION_FILES = 3_000
@@ -273,7 +273,8 @@ def read_file(root: Path, rev: str, rel_path: str) -> dict[str, Any]:
     truncated = len(raw) > cap
     raw = raw[:cap]
     binary = Path(rel).suffix.lower() in paths.BINARY_SUFFIXES or paths.looks_binary(raw)
-    text = "" if binary else raw.decode("utf-8", errors="replace")
+    decoded = None if binary else textio.decode_text(raw, allow_legacy=textio.is_text_name(rel))
+    text = decoded[0] if decoded else ""
     return {
         "path": rel,
         "rev": sha,
