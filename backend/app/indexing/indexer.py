@@ -24,13 +24,17 @@ from app.indexing.chunker import chunk_file
 from app.indexing.languages import detect_language
 from app.models import embeddings as emb
 from app.retrieval import tokenize
-from app.services import notes_index, paths, textio
+from app.services import anchors, notes_index, paths, textio
 from app.storage import repo
 
 log = logging.getLogger(__name__)
 
 MAX_FILE_BYTES = 1_500_000
-CHUNK_FORMAT_VERSION = 2
+# v3: text is now decoded with the legacy-encoding probe, so GBK sources index
+# real Chinese instead of U+FFFD. Bumping the version makes every stored digest
+# look stale, which re-chunks the existing corpus on the next run without asking
+# the user to force a rebuild.
+CHUNK_FORMAT_VERSION = 3
 _JOB_LOCK = threading.Lock()
 _ACTIVE_JOBS: dict[int, int] = {}
 _RERUN_REQUESTED: set[int] = set()
@@ -135,6 +139,15 @@ def index_project(project_id: int, job_id: int | None = None, force: bool = Fals
 
     progress(1, "扫描文件…")
     files = list(_iter_files(root))
+    # Anchors captured before the encoding fix quote mojibake and can never
+    # verify. Re-snapshot them here rather than making the upgrade a manual
+    # "refresh anchors" step the user has to discover.
+    try:
+        rebased = anchors.rebase_legacy(project_id)
+        if rebased["rebased"]:
+            log.info("project %s: re-based %s legacy anchors", project_id, rebased["rebased"])
+    except Exception:
+        log.warning("project %s: anchor re-base failed", project_id, exc_info=True)
     # Always read the previous index: even a forced rebuild must be able to drop
     # rows for files that vanished or became ignored since the last run.
     existing = _existing_files(project_id)

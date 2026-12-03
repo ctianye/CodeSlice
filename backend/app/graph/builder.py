@@ -32,7 +32,7 @@ from app.graph.ast import Extraction
 from app.graph.ast.engine import extract_file
 from app.graph.ast.languages import config_for
 from app.graph.ast.resolve import resolve
-from app.services import paths
+from app.services import paths, textio
 
 log = logging.getLogger(__name__)
 
@@ -76,7 +76,14 @@ def collect_sources(root: Path) -> list[tuple[str, bytes]]:
                 continue
             if paths.looks_binary(data):
                 continue
-            out.append((rel, data))
+            # tree-sitter slices the buffer by byte offset and the extractors
+            # decode each slice as UTF-8, so a GBK source would turn every
+            # Chinese comment and identifier into U+FFFD inside node summaries.
+            # Hand the parser UTF-8 bytes and the offsets stay consistent.
+            decoded = textio.decode_text(data, allow_legacy=textio.is_text_name(name))
+            if decoded is None:
+                continue
+            out.append((rel, decoded[0].encode("utf-8")))
     out.sort(key=lambda item: item[0])
     return out
 
