@@ -13,7 +13,7 @@ from app.api.deps import ProjectDep, TokenDep
 from app.core.config import settings
 from app.core.errors import InvalidInput, NotFound
 from app.indexing.indexer import clear_index, start_index_job, stop_project_watcher, watch_project
-from app.indexing.languages import detect_language
+from app.indexing.languages import EXT_TO_LANGUAGE, detect_language
 from app.services import git_service, paths, revisions, scm
 from app.storage import repo
 
@@ -94,25 +94,96 @@ def get_tree(
     return _build_tree(directory, root, depth)
 
 
-def _looks_binary(raw: bytes) -> bool:
-    """True when the bytes are not text a reader should see.
+# 回退到 GB18030 的适用范围：只对明确的文本类文件启用。中文 Windows 上的
+# Keil/IAR/Eclipse CDT 默认用 GBK 写 .c/.h，这些源码必须按文本打开；而没有
+# NUL 的二进制块（.dat、对象文件）不该被"解码成功"的假象骗成文本。
+TEXT_SUFFIXES = set(EXT_TO_LANGUAGE) | {
+    ".txt",
+    ".text",
+    ".log",
+    ".ini",
+    ".cfg",
+    ".conf",
+    ".bat",
+    ".cmd",
+    ".mk",
+    ".mak",
+    ".cmake",
+    ".s",
+    ".asm",
+    ".ld",
+    ".map",
+    ".csv",
+    ".tsv",
+    ".xml",
+    ".srt",
+    ".v",
+    ".sv",
+    ".vhd",
+    ".vhdl",
+    ".m",
+    ".mm",
+    ".r",
+    ".pl",
+}
 
-    Known binary suffixes are handled before this; this catches extension-less
-    data (``.dat``, objects sent without a suffix) and invalid UTF-8. Decoding
-    with ``errors="replace"`` is exactly what produced the wall of replacement
-    characters in the editor, so a failed strict decode is treated as binary.
+
+def _decode_bytes(raw: bytes, encoding: str) -> str:
+    """Decode strictly, tolerating a character cut in half by the read limit."""
+    try:
+        return raw.decode(encoding)
+    except UnicodeDecodeError as exc:
+        # 读取上限会切断最后一个多字节字符，那是文件太大，不是二进制。
+        if len(raw) > 4 and exc.start >= len(raw) - 4:
+            return raw[: exc.start].decode(encoding)
+        raise
+
+
+def _is_text_suffix(name: str) -> bool:
+    suffix = Path(name).suffix.lower()
+    return suffix == "" or suffix in TEXT_SUFFIXES
+
+
+def _decode_text(raw: bytes, *, allow_legacy: bool) -> tuple[str, str] | None:
+    """Decode bytes as text; ``None`` means the bytes are not text.
+
+    ``utf-8-sig`` loses the BOM for free. GB18030 is a strict superset of GBK,
+    so it covers the GB2312/GBK sources an older Windows toolchain leaves behind
+    without a second attempt. Returns ``(text, encoding)``.
     """
     if not raw:
-        return False
-    sample = raw[:8192]
-    if b"\x00" in sample:
-        return True
+        return "", "utf-8"
     try:
-        sample.decode("utf-8")
+        return _decode_bytes(raw, "utf-8-sig"), "utf-8"
     except UnicodeDecodeError:
+        pass
+    if not allow_legacy:
+        return None
+    try:
+        return _decode_bytes(raw, "gb18030"), "gb18030"
+    except UnicodeDecodeError:
+        return None
+
+
+def _has_blob_bytes(sample: bytes) -> bool:
+    """NUL 和控制字符是硬信号：任何编码的文本都不会这样分布。"""
+    if not sample:
+        return False
+    if b"\x00" in sample:
         return True
     controls = sum(1 for byte in sample if byte < 9 or 13 < byte < 32)
     return controls / len(sample) > 0.05
+
+
+def _existing_encoding(target: Path) -> str:
+    """Encoding a file is currently in, used to keep a write-back byte-compatible."""
+    try:
+        with target.open("rb") as handle:
+            head = handle.read(settings.max_file_bytes)
+    except OSError:
+        return "utf-8"
+    decoded = _decode_text(head, allow_legacy=True)
+    return decoded[1] if decoded else "utf-8"
 
 
 @router.get("/{project_id}/file")
@@ -129,9 +200,11 @@ def get_file(project: ProjectDep, _: TokenDep, path: str = Query(min_length=1)) 
     if not binary:
         with target.open("rb") as handle:
             raw = handle.read(settings.max_file_bytes)
-        binary = _looks_binary(raw)
-        if not binary:
-            text = raw.decode("utf-8", errors="replace")
+        decoded = _decode_text(raw, allow_legacy=_is_text_suffix(target.name))
+        if decoded is None or _has_blob_bytes(raw[:8192]):
+            binary = True
+        else:
+            text, _encoding = decoded
     rel = target.relative_to(root).as_posix()
     return {
         "path": rel,
@@ -168,15 +241,25 @@ def put_file(project: ProjectDep, _: TokenDep, body: FileWrite) -> dict[str, Any
     if target.suffix.lower() in paths.BINARY_SUFFIXES:
         raise InvalidInput("binary files are read-only")
 
-    size = len(body.content.encode("utf-8"))
+    # 以原编码写回：GBK 工程里的 .c 编辑一次不该被悄悄改成 UTF-8（会让别人的
+    # 编译器/IDE 变乱码）。编辑器里新打的字符能按原编码表示时就保持原编码，
+    # 表示不了才升级到 UTF-8。
+    encoding = _existing_encoding(target)
+    try:
+        data = body.content.encode(encoding)
+    except UnicodeEncodeError:
+        encoding = "utf-8"
+        data = body.content.encode("utf-8")
+
+    size = len(data)
     if size > settings.max_file_bytes:
         raise InvalidInput(f"file too large: {size} bytes")
 
     if body.expected_mtime is not None and abs(target.stat().st_mtime - body.expected_mtime) > 0.001:
         raise InvalidInput("file changed on disk since it was opened")
 
-    # newline="" 保证内容原样落盘：不做换行转换、不自动补尾换行。
-    target.write_text(body.content, encoding="utf-8", newline="")
+    # 写原始字节：不做换行转换、不自动补尾换行。
+    target.write_bytes(data)
     stat = target.stat()
     rel = target.relative_to(root).as_posix()
     repo.touch_project(project["id"])
