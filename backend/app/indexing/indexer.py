@@ -24,7 +24,7 @@ from app.indexing.chunker import chunk_file
 from app.indexing.languages import detect_language
 from app.models import embeddings as emb
 from app.retrieval import tokenize
-from app.services import notes_index, paths
+from app.services import notes_index, paths, textio
 from app.storage import repo
 
 log = logging.getLogger(__name__)
@@ -86,25 +86,11 @@ def _read_text(path: Path) -> str | None:
     The index used to accept anything that decoded with ``errors="replace"``, so
     bundled binaries (``app.asar``, ``v8_context_snapshot.bin``, extension-less
     executables) became chunks of U+FFFD. A single such chunk is enough to blow an
-    embedding batch past the model's context and fail the whole run, so they are
-    rejected here instead of downstream.
+    embedding batch past the model's context. Legacy GBK sources are real text,
+    though: they are decoded here instead of being indexed as replacement
+    characters, so search hits Chinese comments again.
     """
-    try:
-        data = path.read_bytes()
-    except OSError:
-        return None
-    if paths.looks_binary(data):
-        return None
-    try:
-        return data.decode("utf-8")
-    except UnicodeDecodeError:
-        text = data.decode("utf-8", "replace")
-        bad = text.count("\ufffd")
-        # A legacy-encoded source file has a handful of stray replacements; a
-        # binary blob is mostly garbage. Only the latter is dropped.
-        if bad and bad > max(8, len(text) // 100):
-            return None
-        return text
+    return textio.read_text_str(path)
 
 
 def clear_index(project_id: int) -> None:

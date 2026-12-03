@@ -52,7 +52,7 @@ from app.core.errors import ConfigMissing, NotFound
 from app.graph import service as graph_service
 from app.models import config as model_config
 from app.retrieval import hybrid
-from app.services import git_service, notegen, paths
+from app.services import git_service, notegen, paths, textio
 from app.storage import repo
 
 log = logging.getLogger(__name__)
@@ -196,10 +196,10 @@ def _read_snippet(root, rel_path: str, start: int | None, end: int | None) -> st
         return None
     if not path.is_file():
         return None
-    try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
+    text = textio.read_text_str(path)
+    if text is None:
         return None
+    lines = text.splitlines()
     first = max(1, int(start or 1))
     last = int(end or (first + MAX_SNIPPET_LINES - 1))
     last = min(last, first + MAX_SNIPPET_LINES - 1, len(lines))

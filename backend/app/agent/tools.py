@@ -27,7 +27,7 @@ from langchain_core.tools import BaseTool, tool
 from app.core.errors import AppError
 from app.graph import service as graph_service
 from app.retrieval import hybrid
-from app.services import paths, sandbox
+from app.services import paths, sandbox, textio
 from app.services.git_service import diff as git_diff_text
 
 DANGEROUS_TOOLS = {"write_file", "run_command"}
@@ -89,10 +89,9 @@ def _read_file(root: Path, rel: str, start_line: int | None = None, end_line: in
         return f"文件不存在：{rel}"
     if path.stat().st_size > 2 * 1024 * 1024:
         return f"文件过大（>2MB），请用 search_code 定位后再读：{rel}"
-    try:
-        text = path.read_text(encoding="utf-8", errors="replace")
-    except OSError as exc:
-        return f"读取失败：{exc}"
+    text = textio.read_text_str(path)
+    if text is None:
+        return f"读取失败（文件不是文本或无法解码）：{rel}"
     lines = text.splitlines()
     total = len(lines)
     start = max(1, int(start_line or 1))
@@ -133,9 +132,9 @@ def _write_file(root: Path, rel: str, content: str) -> str:
     if target.exists():
         if not target.is_file():
             return f"目标不是文件：{rel}"
-        old = target.read_text(encoding="utf-8", errors="replace")
+        old = textio.read_text_str(target) or ""
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content, encoding="utf-8")
+    target.write_bytes(textio.encode_for_write(target, content))
     diff = list(
         difflib.unified_diff(
             old.splitlines(),
@@ -380,7 +379,7 @@ def preview_for_approval(name: str, args: dict[str, Any], root: Path) -> dict[st
         try:
             target = paths.resolve_in_project(root, rel)
             if target.is_file():
-                old = target.read_text(encoding="utf-8", errors="replace")
+                old = textio.read_text_str(target) or ""
         except AppError:
             old = ""
         diff = "\n".join(

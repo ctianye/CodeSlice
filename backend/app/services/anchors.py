@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from app.core.errors import InvalidInput, NotFound
-from app.services import git_service, paths
+from app.services import git_service, paths, textio
 from app.storage import repo
 
 
@@ -39,10 +39,10 @@ def extract_snippet(root: Path, rel: str, start_line: int, end_line: int) -> str
         return None
     if not path.is_file():
         return None
-    try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
+    text = textio.read_text_str(path)
+    if text is None:
         return None
+    lines = text.splitlines()
     start = max(1, int(start_line))
     end = min(len(lines), int(end_line))
     if start > len(lines):
@@ -126,10 +126,7 @@ def refresh(project_id: int) -> dict[str, int]:
             path = None
         text = ""
         if path is not None and path.is_file():
-            try:
-                text = path.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                text = ""
+            text = textio.read_text_str(path) or ""
         lines = text.splitlines() if text else []
 
         # 1. the work tree, at the recorded range

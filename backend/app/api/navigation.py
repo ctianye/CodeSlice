@@ -17,7 +17,7 @@ from fastapi import APIRouter, Query
 from app.api.deps import ProjectDep, TokenDep
 from app.core.config import settings
 from app.graph import revision_store, revision_symbols, symbols
-from app.services import paths
+from app.services import paths, textio
 
 router = APIRouter(tags=["navigation"])
 
@@ -70,7 +70,8 @@ def _word_at(target: Path, line: int, column: int) -> str | None:
         raw = target.open("rb").read(settings.max_file_bytes)
     except OSError:
         return None
-    return _word_in_text(raw.decode("utf-8", errors="replace"), line, column)
+    decoded = textio.decode_text(raw, allow_legacy=textio.is_text_name(target.name))
+    return _word_in_text(decoded[0] if decoded else "", line, column)
 
 
 def _payload(row: dict[str, Any], confidence: str) -> dict[str, Any]:
