@@ -12,11 +12,11 @@ CodeSlice 是一款本地优先的 AI 代码阅读桌面应用。添加代码仓
 
 | 平台 | 架构 | 安装包 |
 | --- | --- | --- |
-| Windows 10 / 11 | x64 | `CodeSlice-0.3.3-Setup.exe` |
-| macOS 11+ | Apple Silicon（arm64） | `CodeSlice-0.3.3-arm64.dmg` |
-| macOS 11+ | Intel（x64） | `CodeSlice-0.3.3-x64.dmg` |
-| Linux（Ubuntu 22.04+ / Debian 12+） | x86_64 | `CodeSlice-0.3.3-x86_64.AppImage`、`-amd64.deb`、`-x86_64.rpm` |
-| Linux（Ubuntu 22.04+ / Debian 12+） | arm64 | `CodeSlice-0.3.3-arm64.AppImage`、`-arm64.deb`、`-aarch64.rpm` |
+| Windows 10 / 11 | x64 | `CodeSlice-0.3.4-Setup.exe` |
+| macOS 11+ | Apple Silicon（arm64） | `CodeSlice-0.3.4-arm64.dmg` |
+| macOS 11+ | Intel（x64） | `CodeSlice-0.3.4-x64.dmg` |
+| Linux（Ubuntu 22.04+ / Debian 12+） | x86_64 | `CodeSlice-0.3.4-x86_64.AppImage`、`-amd64.deb`、`-x86_64.rpm` |
+| Linux（Ubuntu 22.04+ / Debian 12+） | arm64 | `CodeSlice-0.3.4-arm64.AppImage`、`-arm64.deb`、`-aarch64.rpm` |
 
 安装包由 GitHub Actions 在对应的原生 runner 上构建：Windows 使用 NSIS，macOS 使用
 DMG，Linux 使用 AppImage / deb / rpm。暂未提供 Windows ARM64 与 Linux ARMv7 安装包。
@@ -122,6 +122,7 @@ references; they do not assert semantic similarity.
 ## 目录
 
 - [实战演示](#实战演示)
+- [v0.3.4 更新](#v034-更新)
 - [v0.3.3 更新](#v033-更新)
 - [v0.3.2 更新](#v032-更新)
 - [v0.3.1 更新](#v031-更新)
@@ -144,6 +145,47 @@ references; they do not assert semantic similarity.
 - [许可](#许可)
 
 ---
+
+## v0.3.4 更新
+
+- **GBK 源码不再被当成二进制文件**：以前只按 UTF-8 解码，GBK / GB2312 编码的 C 源码
+  （例如 S32K144 这类车规工程）解码失败就直接判成二进制，打开只有一句“是二进制文件”。
+  现在先看字节是否像文本，再依次按 UTF-8、GB18030 试解，只有出现 NUL 或大量控制字符才拦。
+- **保存不会偷偷改编码**：以前写回一律用 UTF-8，GBK 文件保存一次就整片乱码，还会污染
+  git diff。现在按文件原编码写回，GBK 仍是 GBK，UTF-8 BOM 也不会被写回去。
+- **读取路径统一**：索引、跨文件搜索、调用关系图谱、笔记引用与 AI 读写文件都走同一套
+  编码判定，中文注释能被搜到、被引用，不再出现替换字符。
+- **升级后旧数据自愈**：更新到本版后第一次索引会自动重切以前按错编码留下的乱码片段，
+  并把笔记里“看起来已修改”的引用锚点重新对回原行，不需要手动重建索引。
+- **真二进制照样拦**：图片、可执行文件等仍按后缀与字节特征识别为二进制。
+- **已知边界**：UTF-16 / UTF-32 文本、Big5 / Shift-JIS 等其他编码暂不支持，仍按二进制处理。
+- **发布**：版本号统一到 0.3.4，标签为 `v0.3.4`。
+
+编码判定只发生在读取时，不会重写你的仓库文件；保存按原编码写回，笔记、批注、对话和
+索引仍保存在本机数据目录。
+
+<details>
+<summary>English</summary>
+
+- **GBK sources are no longer treated as binary.** The reader decoded as UTF-8 only,
+  so GBK / GB2312 C sources failed to decode and were reported as a binary file.
+  It now inspects the bytes first, then tries UTF-8 and GB18030 in order, and only
+  rejects content containing NUL bytes or a high share of control characters.
+- **Saving keeps the original encoding.** Writes used to be forced to UTF-8, which
+  turned GBK files into mojibake on the first save. Files are now written back in
+  their original encoding, and a UTF-8 BOM is not reintroduced.
+- **One decoding path.** Indexing, search, the call graph, note anchors, and the
+  agent's file reads and writes share the same detector, so Chinese comments are
+  searchable and citable.
+- **Old data heals itself.** The first index after upgrading re-cuts chunks that
+  were stored with the wrong encoding and re-aligns note anchors that looked
+  modified, with no manual rebuild.
+- **Real binaries are still blocked** by suffix and byte signature.
+- **Known limits:** UTF-16 / UTF-32 text and Big5 / Shift-JIS are not supported and
+  are still treated as binary.
+- **Release:** version bumped to 0.3.4; tag `v0.3.4`.
+
+</details>
 
 ## v0.3.3 更新
 
@@ -517,7 +559,7 @@ references; they do not assert semantic similarity.
 ## 快速开始
 
 1. 从 [最新 GitHub Release](https://github.com/ctianye/CodeSlice/releases/latest)
-   下载对应平台的安装包：Windows 使用 `CodeSlice-0.3.3-Setup.exe`；macOS 按芯片选择
+   下载对应平台的安装包：Windows 使用 `CodeSlice-0.3.4-Setup.exe`；macOS 按芯片选择
    arm64（Apple Silicon）或 x64（Intel）的 `.dmg`；Linux 按架构选择 x86_64 或 arm64
    的 AppImage、`.deb`、`.rpm`。
 2. 启动 CodeSlice，点击添加项目并选择本地代码仓库所在的文件夹。
@@ -538,7 +580,7 @@ API Key 保存在系统凭据管理器中。
 
 1. Download the package for your platform from the
    [latest GitHub Release](https://github.com/ctianye/CodeSlice/releases/latest):
-   `CodeSlice-0.3.3-Setup.exe` for Windows; an arm64 (Apple Silicon) or x64
+   `CodeSlice-0.3.4-Setup.exe` for Windows; an arm64 (Apple Silicon) or x64
    (Intel) `.dmg` for macOS; or the x86_64 / arm64 AppImage, `.deb`, or `.rpm`
    for Linux.
 2. Start CodeSlice and add a local repository by selecting its folder.
@@ -652,6 +694,8 @@ not need to install Python, Node.js, or developer tools.
   文档中的原始 HTML 会按文本显示，列表项内的嵌套块结构会被展平。
 - 文档编辑会保存整个缓冲区，没有部分 diff 保存或合并界面。打开后磁盘上的文件若被
   修改，会拒绝保存而不是合并；未保存草稿按标签页保留在当前会话中。
+- 源码读取按 UTF-8（含 BOM）与 GBK / GB18030 解码；UTF-16 / UTF-32 文本与
+  Big5、Shift-JIS 等编码暂不支持，会被当作二进制文件。
 
 <details>
 <summary>English</summary>
@@ -674,6 +718,9 @@ not need to install Python, Node.js, or developer tools.
 - Document editing saves the whole buffer; there is no partial-diff save and no
   merge UI. A file changed on disk after you opened it is rejected rather than
   merged, and unsaved drafts are kept per open tab for the session.
+- Source files are decoded as UTF-8 (with or without BOM) or GBK / GB18030.
+  UTF-16 / UTF-32 text and encodings such as Big5 or Shift-JIS are not supported
+  and are treated as binary.
 
 </details>
 
@@ -764,7 +811,7 @@ please explain the problem, reproduction steps, and expected behavior.
 **启动握手**：后端在真正开始监听之后，向 stdout 打印一行
 
 ```
-CODESLICE_READY {"port": 54746, "token": "xN-Nxo...", "version": "0.3.3"}
+CODESLICE_READY {"port": 54746, "token": "xN-Nxo...", "version": "0.3.4"}
 ```
 
 Electron 主进程读到这一行才知道该连哪个端口、用什么 Token。
@@ -893,7 +940,7 @@ cd desktop; npm run dev
 # 1) 后端 → packaging\dist-backend\codeslice-backend.exe（扁平布局）
 pwsh -File packaging\build_backend.ps1
 
-# 2) 前端 + Electron → desktop\release\CodeSlice-0.3.3-Setup.exe
+# 2) 前端 + Electron → desktop\release\CodeSlice-0.3.4-Setup.exe
 pwsh -File packaging\build_desktop.ps1
 ```
 
@@ -928,7 +975,7 @@ CI）中运行：
 PyInstaller 产物必须在目标架构的 Linux 上生成，不能从 Windows 交叉编译；arm64 包同理，
 需要 arm64 runner 或 arm64 机器。GitHub Actions 已按架构分别构建：推送 `v*` 标签后，
 Windows、macOS x64/arm64、Linux x64/arm64 会并行打包，汇总后自动创建 / 更新 Release
-并上传 `SHA256SUMS-v0.3.3.txt`。也可以手动触发 `release` workflow；填写
+并上传 `SHA256SUMS-v0.3.4.txt`。也可以手动触发 `release` workflow；填写
 `publish_tag` 可把本次构建发布到已有的 tag（不填则只上传 Actions artifact）。
 
 AppImage / deb / rpm 输出到 `desktop/release-linux/`。只想重新打包前端或复用已有后端时，
@@ -1281,13 +1328,13 @@ PyInstaller 产出的 exe 没有代码签名，属于典型误报。点「更多
 
 **Q：Linux 上怎么安装？**
 
-- AppImage：`chmod +x CodeSlice-0.3.3-x86_64.AppImage` 后直接运行，不需要安装；
-  arm64 机器使用 `CodeSlice-0.3.3-arm64.AppImage`。若提示缺少 FUSE，可
-  `sudo apt install libfuse2`，或运行 `./CodeSlice-0.3.3-x86_64.AppImage --appimage-extract-and-run`。
-- deb：`sudo apt install ./CodeSlice-0.3.3-amd64.deb`（arm64 为
-  `CodeSlice-0.3.3-arm64.deb`）。
-- rpm：`sudo dnf install ./CodeSlice-0.3.3-x86_64.rpm`（arm64 为
-  `CodeSlice-0.3.3-aarch64.rpm`，或 `sudo rpm -i ...`）。
+- AppImage：`chmod +x CodeSlice-0.3.4-x86_64.AppImage` 后直接运行，不需要安装；
+  arm64 机器使用 `CodeSlice-0.3.4-arm64.AppImage`。若提示缺少 FUSE，可
+  `sudo apt install libfuse2`，或运行 `./CodeSlice-0.3.4-x86_64.AppImage --appimage-extract-and-run`。
+- deb：`sudo apt install ./CodeSlice-0.3.4-amd64.deb`（arm64 为
+  `CodeSlice-0.3.4-arm64.deb`）。
+- rpm：`sudo dnf install ./CodeSlice-0.3.4-x86_64.rpm`（arm64 为
+  `CodeSlice-0.3.4-aarch64.rpm`，或 `sudo rpm -i ...`）。
 
 deb / rpm 默认安装到 `/opt/CodeSlice`，启动项会出现在应用菜单中。安装包未做代码签名，
 系统可能提示来源未知；确认文件来自本仓库 Release 后可继续安装。
@@ -1347,7 +1394,7 @@ uv run fastapi dev app/main.py --port 8123
 **Q：安装后 `CodeSlice.exe` 是 Electron 的默认图标？**
 
 说明打包时 rcedit 那一步没生效。正常的打包输出里应该有
-`[ok] icon verified: ...` 与 `[ok] version info: CodeSlice 0.3.3.0`。
+`[ok] icon verified: ...` 与 `[ok] version info: CodeSlice 0.3.4.0`。
 原因是 `desktop/electron-builder.yml` 里 `signAndEditExecutable: false`（本地不签名），
 electron-builder 因此跳过写图标/版本；而打开它的替代路径需要解压含符号链接的
 winCodeSign 包，非管理员做不到。`packaging\build_desktop.ps1` 改为

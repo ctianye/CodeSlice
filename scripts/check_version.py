@@ -10,7 +10,7 @@ version and the update check kept offering the release the user was running.
 Run this before building or tagging a release:
 
     python scripts/check_version.py
-    python scripts/check_version.py --tag v0.3.3
+    python scripts/check_version.py --tag v0.3.4
 
 Exit code is 0 when every source agrees, 1 otherwise.
 """
@@ -105,7 +105,7 @@ def collect() -> tuple[dict[str, str], list[str]]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Verify all CodeSlice version declarations agree.")
-    parser.add_argument("--tag", help="Release tag to compare against, e.g. v0.3.3")
+    parser.add_argument("--tag", help="Release tag to compare against, e.g. v0.3.4")
     args = parser.parse_args()
 
     sources, problems = collect()
