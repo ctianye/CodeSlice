@@ -3,6 +3,7 @@ import type { StreamState } from '../hooks/useChatStream'
 import { CitationChip } from './CitationChip'
 import { Icon } from './Icon'
 import { Markdown } from './Markdown'
+import { UsageLine } from './UsageLine'
 
 /** Live (in-flight) assistant turn: activity lines, streaming text, citations. */
 export function StreamingBubble({ state }: { state: StreamState }): ReactNode {
@@ -35,6 +36,8 @@ export function StreamingBubble({ state }: { state: StreamState }): ReactNode {
           {running ? <span className="streaming-caret" /> : null}
         </div>
       ) : null}
+
+      <UsageLine usage={state.usage} liveText={state.text} running={running} />
 
       {state.citations.length > 0 ? (
         <div className="citation-chips">

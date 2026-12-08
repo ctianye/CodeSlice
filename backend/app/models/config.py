@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from app.core.errors import ConfigMissing, InvalidInput
+from app.models.catalog import DEFAULT_CONTEXT_WINDOW, clamp_context_window
 from app.storage.repo import get_setting, set_setting
 
 SERVICE = os.environ.get("CODESLICE_KEY_SERVICE", "codeslice")
@@ -33,6 +34,9 @@ class ModelConfig:
     base_url: str | None = None
     temperature: float = 0.2
     max_tokens: int = 32768
+    # How much the model can hold across prompt + answer. It drives context
+    # selection and the usage meter; ``max_tokens`` above is only the output cap.
+    context_window: int = DEFAULT_CONTEXT_WINDOW
     system_prompt: str = ""
     qa_prompt: str = ""
     note_prompt: str = ""
@@ -148,6 +152,7 @@ def load_settings() -> ModelSettings:
         base_url=chat_raw.get("base_url") or None,
         temperature=float(chat_raw.get("temperature", 0.2)),
         max_tokens=int(chat_raw.get("max_tokens", 32768)),
+        context_window=clamp_context_window(int(chat_raw.get("context_window", DEFAULT_CONTEXT_WINDOW))),
         system_prompt=str(chat_raw.get("system_prompt", "")),
         qa_prompt=str(chat_raw.get("qa_prompt", "")),
         note_prompt=str(chat_raw.get("note_prompt", "")),
@@ -183,6 +188,9 @@ def update_settings(payload: dict[str, Any]) -> ModelSettings:
             base_url=chat_payload.get("base_url", current.chat.base_url) or None,
             temperature=float(chat_payload.get("temperature", current.chat.temperature)),
             max_tokens=int(chat_payload.get("max_tokens", current.chat.max_tokens)),
+            context_window=clamp_context_window(
+                int(chat_payload.get("context_window", current.chat.context_window))
+            ),
             system_prompt=str(chat_payload.get("system_prompt", current.chat.system_prompt)),
             qa_prompt=str(chat_payload.get("qa_prompt", current.chat.qa_prompt)),
             note_prompt=str(chat_payload.get("note_prompt", current.chat.note_prompt)),
@@ -232,6 +240,7 @@ def build_chat_model(
     temperature: float | None = None,
     max_tokens: int | None = None,
     timeout: float | None = None,
+    stream_usage: bool | None = None,
 ):
     """Return a LangChain chat model for the configured provider.
 
@@ -242,6 +251,10 @@ def build_chat_model(
     ``timeout`` (seconds) overrides the two-minute default for one call; Tab
     completion passes a short one so a slow provider cannot leave ghost text
     hanging around the caret.
+
+    ``stream_usage`` asks OpenAI-compatible gateways to include token usage in
+    the last stream chunk. Some private gateways reject ``stream_options``, so
+    callers may retry once with ``False``; ``None`` keeps the client default.
     """
     ms = load_settings()
     cfg = ms.chat
@@ -278,6 +291,8 @@ def build_chat_model(
         "max_tokens": budget,
         "timeout": 120 if timeout is None else timeout,
     }
+    if stream_usage is not None:
+        kwargs["stream_usage"] = stream_usage
     if cfg.base_url:
         kwargs["base_url"] = cfg.base_url
     return ChatOpenAI(**kwargs)

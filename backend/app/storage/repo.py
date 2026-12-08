@@ -346,6 +346,45 @@ def get_message(conversation_id: str, message_id: str) -> dict[str, Any] | None:
     return row
 
 
+def get_conversation_summary(conversation_id: str) -> dict[str, Any] | None:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM conversation_summaries WHERE conversation_id = ?",
+            (conversation_id,),
+        ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def save_conversation_summary(
+    conversation_id: str,
+    summary_md: str,
+    covered_turns: int,
+    covered_messages: int,
+    input_tokens: int | None = None,
+) -> dict[str, Any] | None:
+    """Replace the one active summary; covered counts are cumulative."""
+    now = utcnow()
+    with write_conn() as conn:
+        conn.execute(
+            """INSERT INTO conversation_summaries
+               (conversation_id, summary_md, covered_turns, covered_messages, input_tokens, created_at)
+               VALUES (?,?,?,?,?,?)
+               ON CONFLICT(conversation_id) DO UPDATE SET
+                   summary_md = excluded.summary_md,
+                   covered_turns = excluded.covered_turns,
+                   covered_messages = excluded.covered_messages,
+                   input_tokens = excluded.input_tokens,
+                   created_at = excluded.created_at""",
+            (conversation_id, summary_md, covered_turns, covered_messages, input_tokens, now),
+        )
+    return get_conversation_summary(conversation_id)
+
+
+def delete_conversation_summary(conversation_id: str) -> None:
+    with write_conn() as conn:
+        conn.execute("DELETE FROM conversation_summaries WHERE conversation_id = ?", (conversation_id,))
+
+
 # --------------------------------------------------------------------------- #
 # jobs
 # --------------------------------------------------------------------------- #

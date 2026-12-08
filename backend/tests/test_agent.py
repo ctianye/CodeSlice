@@ -452,6 +452,99 @@ def test_history_window_is_untouched_when_it_already_fits():
     assert agent_graph._history_window(messages) == messages
 
 
+def test_usage_event_prefers_provider_counts(conversation):
+    from types import SimpleNamespace
+
+    message = SimpleNamespace(
+        content="答案",
+        usage_metadata={"input_tokens": 1200, "output_tokens": 80, "total_tokens": 1280},
+    )
+    event = agent_graph._usage_event(
+        message,
+        [HumanMessage(content="问题")],
+        started=10.0,
+        first_token_at=10.5,
+        finished=12.0,
+        config={"model": "deepseek-chat"},
+        state={"turn_output_tokens": 300, "model_calls": 2},
+    )
+
+    assert event["type"] == "usage" and event["kind"] == "answer"
+    assert event["source"] == "provider"
+    assert event["input_tokens"] == 1200
+    assert event["ttft_ms"] == 500
+    assert event["tokens_per_second"] == pytest.approx(80 / 1.5, abs=0.1)
+    assert event["turn_output_tokens"] == 380
+    assert event["model_calls"] == 3
+    assert event["context_window"] >= 8_192
+
+
+def test_usage_event_falls_back_to_estimates(conversation):
+    from types import SimpleNamespace
+
+    message = SimpleNamespace(content="中文回答" * 10)
+    event = agent_graph._usage_event(
+        message,
+        [HumanMessage(content="请解释这段代码")],
+        started=0.0,
+        first_token_at=0.2,
+        finished=1.2,
+        config={},
+        state={},
+    )
+
+    assert event["source"] == "estimate"
+    assert event["input_tokens"] > 0
+    assert event["output_tokens"] > 0
+    assert event["kind"] == "answer"
+
+
+def test_stream_usage_rejection_is_recognised():
+    exc = RuntimeError("400: Unsupported parameter: 'stream_options' is not supported with this model.")
+    assert agent_graph._looks_like_stream_usage_error(exc)
+    assert not agent_graph._looks_like_stream_usage_error(RuntimeError("connection reset"))
+
+
+def test_summary_replaces_covered_turns_in_the_prompt(project, conversation, scripted):
+    model = scripted([AIMessage(content="a1"), AIMessage(content="a2"), AIMessage(content="a3")])
+    _drain(conversation["id"], "问题一")
+    _drain(conversation["id"], "问题二")
+    repo.save_conversation_summary(conversation["id"], "## 已确认结论\n- 旧结论", covered_turns=1, covered_messages=2)
+
+    _drain(conversation["id"], "问题三")
+
+    payload = model.calls[-1]
+    texts = [str(getattr(message, "content", "")) for message in payload]
+    assert any("旧结论" in text for text in texts)
+    assert not any("问题一" in text for text in texts)
+    assert any("问题二" in text for text in texts)
+    assert any("问题三" in text for text in texts)
+
+
+def test_tool_digest_for_reads_checkpoint_tool_traffic(project, conversation, scripted):
+    scripted(
+        [
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "read_file",
+                        "args": {"path": "pkg/sample.py", "start_line": 1, "end_line": 5},
+                        "id": "c1",
+                    }
+                ],
+            ),
+            AIMessage(content="读完了"),
+        ]
+    )
+    _drain(conversation["id"], "读一下 sample")
+
+    digest = agent_graph.tool_digest_for(conversation["id"], 1, 1)
+    assert digest.startswith("- read_file(pkg/sample.py:1-5)")
+    assert "pkg/sample.py:1-5" in digest
+    assert agent_graph.tool_digest_for(conversation["id"], 2, 2) == ""
+
+
 def test_question_reaches_the_model_after_many_tool_rounds(project, conversation, scripted, monkeypatch):
     """End to end: the model still sees the question on the last tool round."""
     monkeypatch.setattr(agent_graph, "MAX_HISTORY_MESSAGES", 4)

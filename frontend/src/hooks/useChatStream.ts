@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as api from '../api'
-import type { AgentStreamEvent, ApprovalDecision, Citation, Conversation, Interrupt, Message } from '../types'
+import type { AgentStreamEvent, ApprovalDecision, Citation, Conversation, Interrupt, Message, UsageInfo } from '../types'
 import { mergeCitation } from '../lib/citations'
 
 const STAGE_LABELS: Record<string, string> = {
@@ -25,6 +25,8 @@ export interface StreamState {
   citations: Citation[]
   activity: ActivityItem[]
   error: string | null
+  /** Newest model call's usage; absent until the first `usage` event arrives. */
+  usage?: UsageInfo | null
 }
 
 export interface ChatController {
@@ -197,6 +199,13 @@ export function useChatStream(conversationId: string | null, onSettled?: () => v
         const incoming = event.message
         setMessages((prev) => upsertMessage(prev, incoming))
         if (incoming.role === 'assistant') setStream(null)
+        break
+      }
+      case 'usage': {
+        setStream((prev) => {
+          const base: StreamState = prev ?? { text: '', citations: [], activity: [], error: null }
+          return { ...base, usage: event }
+        })
         break
       }
       case 'error': {

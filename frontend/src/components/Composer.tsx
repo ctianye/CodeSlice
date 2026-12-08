@@ -13,6 +13,8 @@ interface ComposerProps {
   /** Text pushed in from outside (e.g. a suggested prompt). The nonce forces a
    *  re-fill when the same suggestion is picked twice. */
   draft?: { text: string; nonce: number } | null
+  /** Context-usage meter; rendered on the left of the action row. */
+  contextMeter?: ReactNode
   onSend: (text: string) => void
   onStop: () => void
 }
@@ -26,6 +28,7 @@ export function Composer({
   useContext,
   onToggleContext,
   draft,
+  contextMeter,
   onSend,
   onStop,
 }: ComposerProps): ReactNode {
@@ -84,6 +87,7 @@ export function Composer({
         />
 
         <div className="composer-actions">
+          {contextMeter ?? null}
           {contextToggle ? (
             <button
               className={`small context-toggle${useContext ? ' on' : ''}`}

@@ -8,6 +8,8 @@ import type {
   CodeAnnotation,
   CommandRuleCreateBody,
   CompletionResult,
+  ContextSummary,
+  ContextUsage,
   Conversation,
   ConversationDetail,
   CreateConversationBody,
@@ -30,6 +32,8 @@ import type {
   IndexStatus,
   Job,
   LatestRelease,
+  ModelCatalogResult,
+  ModelProtocol,
   ModelSettings,
   ModelSettingsUpdate,
   ModelTestResult,
@@ -477,6 +481,17 @@ export const testModel = (): Promise<ModelTestResult> =>
   request<ModelTestResult>('/api/settings/model/test', { method: 'POST' })
 
 /**
+ * Models exposed by one endpoint. An `api_key` typed but not yet saved can be
+ * passed so the list can be checked before committing the form.
+ */
+export const listModels = (body: {
+  protocol?: ModelProtocol
+  base_url?: string | null
+  api_key?: string
+} = {}): Promise<ModelCatalogResult> =>
+  request<ModelCatalogResult>('/api/settings/models', { method: 'POST', body })
+
+/**
  * Delete the stored API key for a slot. Not part of API_CONTRACT.md, but the
  * backend exposes it (backend/app/api/settings.py:53) and without it the UI has
  * no way to clear a wrong key once saved.
@@ -686,6 +701,24 @@ export function streamResume(
 ): AsyncGenerator<AgentStreamEvent> {
   return postSse(`/api/conversations/${encodeURIComponent(conversationId)}/resume`, body, signal)
 }
+
+/** Context-window breakdown for the usage meter and its compression popover. */
+export const getConversationContext = (conversationId: string): Promise<ContextUsage> =>
+  request<ContextUsage>(`/api/conversations/${encodeURIComponent(conversationId)}/context`)
+
+export const compressConversation = (
+  conversationId: string,
+  keepRecentTurns: number,
+): Promise<ContextSummary> =>
+  request<ContextSummary>(`/api/conversations/${encodeURIComponent(conversationId)}/compress`, {
+    method: 'POST',
+    body: { keep_recent_turns: keepRecentTurns },
+  })
+
+export const restoreConversation = (conversationId: string): Promise<{ ok: boolean }> =>
+  request<{ ok: boolean }>(`/api/conversations/${encodeURIComponent(conversationId)}/compress`, {
+    method: 'DELETE',
+  })
 
 /* ----------------------------------- notes --------------------------------- */
 

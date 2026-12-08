@@ -20,7 +20,7 @@ from app.agent import graph as agent_graph
 from app.api.deps import ProjectDep, TokenDep
 from app.core.errors import InvalidInput, NotFound
 from app.models import config as model_config
-from app.services import anchors, notegen, paths
+from app.services import anchors, context_summary, notegen, paths
 from app.storage import repo
 
 log = logging.getLogger(__name__)
@@ -59,6 +59,10 @@ class ResumeBody(BaseModel):
     decision: str
     remember_pattern: str | None = None
     note: str | None = None
+
+
+class CompressBody(BaseModel):
+    keep_recent_turns: int = Field(default=4, ge=1, le=12)
 
 
 def _sse(event: dict[str, Any]) -> str:
@@ -238,6 +242,31 @@ def get_interrupt(conversation_id: str, _: TokenDep) -> dict[str, Any]:
     if repo.get_conversation(conversation_id) is None:
         raise NotFound("conversation not found")
     return {"pending_interrupt": agent_graph.pending_interrupt(conversation_id)}
+
+
+# --------------------------------------------------------------------------- #
+# context usage / compression
+# --------------------------------------------------------------------------- #
+@router.get("/conversations/{conversation_id}/context")
+def get_context_usage(conversation_id: str, _: TokenDep) -> dict[str, Any]:
+    """Token breakdown for the context meter and its compression popover."""
+    return context_summary.usage_snapshot(conversation_id)
+
+
+@router.post("/conversations/{conversation_id}/compress")
+def compress_conversation(conversation_id: str, body: CompressBody, _: TokenDep) -> dict[str, Any]:
+    """Fold older turns into one model summary; raw messages stay untouched."""
+    return context_summary.compress(
+        conversation_id,
+        body.keep_recent_turns,
+        tool_digest_loader=lambda start, end: agent_graph.tool_digest_for(conversation_id, start, end),
+    )
+
+
+@router.delete("/conversations/{conversation_id}/compress")
+def restore_conversation(conversation_id: str, _: TokenDep) -> dict[str, bool]:
+    context_summary.restore(conversation_id)
+    return {"ok": True}
 
 
 @router.post("/conversations/{conversation_id}/messages/{message_id}/note")

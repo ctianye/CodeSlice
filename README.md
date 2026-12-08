@@ -612,6 +612,10 @@ manually deleting the user data directory removes that local data.
 - 使用 Tree-sitter 将支持的语言切分为结构化片段，并通过本地 FTS5 与向量相似度进行
   混合检索。
 - 回答附带可导航的文件与行号引用。
+- 设置里直接从当前接口地址与 Key 读取可用模型，选中后自动填入上下文窗口。
+- 历史按模型上下文窗口与 token 预算选择，工具调用成对保留；输入框的用量环显示占用，
+  点开可一键把较早对话压缩成摘要（原始消息保留，可随时恢复）。
+- 每条回答显示首字延迟、tok/s 与上下文占用。
 - 为选中的代码区间添加持久、可折叠的批注。
 - 写文件或执行命令前，逐条请求你的批准。
 - 把对话整理成可索引、可搜索、可跨项目复用的笔记。
@@ -631,6 +635,12 @@ manually deleting the user data directory removes that local data.
 - Splits supported languages into structural chunks using Tree-sitter and
   searches with local FTS5 and vector similarity retrieval.
 - Adds navigable file-and-line citations to answers.
+- Reads the available models from the configured endpoint and key, and fills in
+  the context window when a model is picked.
+- Selects history by the model's context window and a token budget, keeping tool
+  calls paired; the composer's usage ring shows the current fill and can fold
+  older turns into a summary (raw messages stay, and the summary can be undone).
+- Shows first-token latency, tokens per second, and context usage on every answer.
 - Adds persistent, collapsible annotations to selected code ranges.
 - Requires per-action approval before writing a file or running a command.
 - Turns conversations into indexed, searchable notes that can be reused across
@@ -770,6 +780,9 @@ please explain the problem, reproduction steps, and expected behavior.
 | **可溯源的引用** | 每条回答附 `文件:行号` 引用块，点击直接跳转并用左侧色条标出范围；再点同一个引用块取消标亮。 |
 | **代码跳转** | `F12` / `Ctrl+Click` 跳到定义，`Shift+F12` 列出引用，`Alt+←/→` 在跳转历史中前进后退。同名符号弹出选择器，外部库与未解析位置给出明确提示；悬浮显示签名、docstring 与 `WHY` 注释。光标所在符号和全部出现位置会像 VS Code 一样带框高亮，跳转后目标符号短暂闪烁。 |
 | **混合检索** | SQLite FTS5 关键词检索 + numpy 余弦相似度语义检索，结果融合排序。 |
+| **模型列表与上下文窗口** | 设置页从当前 Base URL + Key 读取 `/v1/models`（OpenAI 兼容 / Anthropic），选中模型后自动填入窗口大小；接口不返回窗口时按内置预设表给出建议，仍可手动修改。 |
+| **上下文用量与压缩** | 历史不再按固定条数截断：按窗口计算 prompt 预算（默认 80%），固定保留当前问题与最近 4 轮，工具调用与结果成对保留。输入框左侧的用量环显示占用百分比，点开可查看系统提示、工具定义、历史与摘要的分项，并一键压缩较早对话；摘要会把这几轮读过的文件与命令一起收进去，存库、原文不删，可随时恢复。超过可用预算的 90% 时下一轮自动压缩。 |
+| **生成指标** | 每条回答显示首字延迟、tok/s 与上下文占用；优先使用服务商返回的 usage，拿不到时用本地估算并标注。 |
 | **结构化索引** | Tree-sitter 解析 Python / TS / JS / Go / Rust / Java / C / C++ / JSON / Bash，按函数、类、模块切块。 |
 | **逐条授权** | 写文件、执行命令必须经你批准，规则可设为「仅本次 / 本会话 / 总是」。没有「信任整个项目」一键放行。 |
 | **代码锚点** | 笔记与引用绑定到代码位置；文件改动后自动标记为 `modified` / `moved` / `deleted`。 |

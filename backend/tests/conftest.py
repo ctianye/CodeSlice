@@ -48,6 +48,7 @@ def conn_reset():
             "note_folders",
             "command_rules",
             "approvals",
+            "conversation_summaries",
             "messages",
             "conversations",
             "chunks_fts",

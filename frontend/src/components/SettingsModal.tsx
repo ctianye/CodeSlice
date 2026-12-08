@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { useEffect, useState } from 'react'
 import * as api from '../api'
 import { openExternal } from '../bridge'
-import type { ModelConfig, ModelProtocol, ModelSettings, ModelTestResult } from '../types'
+import type { ModelCatalogEntry, ModelConfig, ModelProtocol, ModelSettings, ModelTestResult } from '../types'
 import { usePersistedState } from '../hooks/useAsync'
 import { useApp } from '../state/AppState'
 import type { AppTheme } from '../state/AppState'
@@ -128,6 +128,9 @@ function ModelSettingsForm(): ReactNode {
   const [saveMessage, setSaveMessage] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [testResult, setTestResult] = useState<ModelTestResult | null>(null)
+  const [catalog, setCatalog] = useState<ModelCatalogEntry[] | null>(null)
+  const [catalogBusy, setCatalogBusy] = useState(false)
+  const [catalogError, setCatalogError] = useState<string | null>(null)
 
   const [apiKey, setApiKey] = useState('')
 
@@ -170,6 +173,36 @@ function ModelSettingsForm(): ReactNode {
     setSettings((prev) => (prev ? { ...prev, chat: { ...prev.chat, ...patch } } : prev))
   }
 
+  // Picking a catalogue entry fills the window it reports (or the preset guess)
+  // so the user does not have to know "128K" by heart; typing a free id leaves
+  // the field alone.
+  const pickModel = (value: string) => {
+    const entry = catalog?.find((item) => item.id === value)
+    patchChat({
+      model: value,
+      ...(entry?.context_window ? { context_window: entry.context_window } : {}),
+    })
+  }
+
+  const fetchModels = async () => {
+    setCatalogBusy(true)
+    setCatalogError(null)
+    setActionError(null)
+    try {
+      const result = await api.listModels({
+        protocol: chat.protocol,
+        base_url: chat.base_url ?? '',
+        ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
+      })
+      setCatalog(result.models)
+      if (result.count === 0) setCatalogError('接口没有返回任何模型。')
+    } catch (err) {
+      setCatalogError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setCatalogBusy(false)
+    }
+  }
+
   const save = async () => {
     setSaving(true)
     setActionError(null)
@@ -184,6 +217,7 @@ function ModelSettingsForm(): ReactNode {
           base_url: chat.base_url,
           temperature: chat.temperature,
           max_tokens: chat.max_tokens,
+          context_window: chat.context_window,
           system_prompt: chat.system_prompt,
           qa_prompt: chat.qa_prompt,
           note_prompt: chat.note_prompt,
@@ -250,12 +284,61 @@ function ModelSettingsForm(): ReactNode {
 
         <div className="field">
           <label htmlFor="model">模型名称</label>
+          <div className="row" style={{ gap: 6 }}>
+            <input
+              id="model"
+              list="model-options"
+              placeholder="例如 deepseek-chat"
+              value={chat.model}
+              onChange={(event) => pickModel(event.target.value)}
+            />
+            <button
+              className="ghost small"
+              type="button"
+              title="从当前接口地址与 Key 读取可用模型"
+              onClick={() => void fetchModels()}
+              disabled={catalogBusy}
+            >
+              <Icon name="refresh" size={11} />
+              {catalogBusy ? '读取中…' : '获取模型'}
+            </button>
+          </div>
+          <datalist id="model-options">
+            {catalog?.map((entry) => (
+              <option key={entry.id} value={entry.id}>
+                {entry.context_window ? `${Math.round(entry.context_window / 1024)}K 上下文` : ''}
+              </option>
+            ))}
+          </datalist>
+          <span className="hint">
+            {catalog
+              ? `已读取 ${catalog.length} 个模型；选中后会自动填入上下文窗口。`
+              : '可直接输入模型名，或从接口读取后下拉选择。'}
+          </span>
+          {catalogError ? (
+            <span className="hint" style={{ color: 'var(--danger)' }}>
+              {catalogError}
+            </span>
+          ) : null}
+        </div>
+
+        <div className="field">
+          <label htmlFor="context-window">上下文窗口（K）</label>
           <input
-            id="model"
-            placeholder="例如 deepseek-chat"
-            value={chat.model}
-            onChange={(event) => patchChat({ model: event.target.value })}
+            id="context-window"
+            type="number"
+            min={8}
+            max={1953}
+            step={1}
+            value={Math.round(chat.context_window / 1024)}
+            onChange={(event) =>
+              patchChat({
+                context_window:
+                  Math.max(8, Math.min(1953, Number(event.target.value) || 8)) * 1024,
+              })
+            }
           />
+          <span className="hint">提示与回答合计的容量，用于用量显示和自动压缩；默认 128K。</span>
         </div>
 
         <div className="field full">

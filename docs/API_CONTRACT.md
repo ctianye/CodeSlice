@@ -98,11 +98,24 @@ embedding 时 `vectors` 为 0，检索只走关键词，这是正常状态。
 ### GET /api/settings/model
 → `{"chat": ModelConfig, "embedding": EmbeddingConfig | null}`
 `ModelConfig` = `{"protocol": "openai-compatible"|"anthropic", "model": str,
-"base_url": str | null, "temperature": float, "api_key_configured": bool}`（永不返回明文 Key）
+"base_url": str | null, "temperature": float, "max_tokens": int,
+"context_window": int, "api_key_configured": bool}`（永不返回明文 Key）。
+`context_window` 是提示 + 回答的总容量（默认 131072），供上下文选择、用量显示与自动压缩使用；
+`max_tokens` 仍然只是输出上限。
 
 ### PUT /api/settings/model
 body `{"chat": {... 可选 "api_key": str}, "embedding": {...|null}}`
 → 同 GET。`api_key` 提供时写入系统凭据库（keyring，服务名 `codeslice`）。
+`context_window` 允许 8192–2000000，越界返回 422。
+
+### POST /api/settings/models
+body `{"protocol"?: str, "base_url"?: str | null, "api_key"?: str}`（省略时用已保存的配置；
+`api_key` 可传入尚未保存的 Key，便于先验证再保存）
+→ `{"models": [ModelEntry], "count": int}`
+`ModelEntry` = `{"id": str, "owned_by": str | null, "context_window": int | null,
+"context_source": "api"|"preset"|null}`
+调用 `{base}/v1/models`（OpenAI 兼容，兼容 Ollama/vLLM/LiteLLM 等网关）或 Anthropic 的
+`/v1/models`；多数接口不返回窗口，缺失时按内置预设表给出建议值。结果内存缓存 5 分钟。
 
 ### POST /api/settings/model/test
 → `{"ok": bool, "latency_ms": int | null, "detail": str}`
@@ -174,13 +187,45 @@ body `{"project_id": int, "title": str | null, "file_path": str | null,
 → `{"conversation": Conversation, "messages": [Message], "pending_interrupt": Interrupt | null}`
 `Message` = `{"id": str, "role": "user"|"assistant"|"tool", "content": str,
 "created_at": str, "citations": [Citation] | null, "meta": object | null}`
+助手的 `meta.usage` 保存该轮最后的模型用量（见 SSE `usage` 事件），刷新页面后仍可显示
+首字延迟、tok/s 与上下文占用。
 `Citation` = `{"path": str, "start_line": int, "end_line": int, "symbol": str | null}`
 `Interrupt` = `{"id": str, "kind": "write_file"|"run_command",
 "payload": {"path"?: str, "diff"?: str, "command"?: str, "cwd"?: str,
 "reason": str, "tool_call_id": str}}`
 
+### GET /api/conversations/{conversation_id}/context
+→ 上下文用量明细（上下文档来源，供聊天输入区的用量环与压缩面板）：
+```json
+{"context_window": 131072, "max_tokens": 32768, "budget": 97280,
+ "estimated": {"system": 720, "tools": 1200, "history": 414, "summary": 0, "total": 2334},
+ "last_input_tokens": 7600, "last_usage_tokens": 7600, "last_usage_source": "provider",
+ "last_context_pct": 5.8,
+ "turns": {"total": 5, "covered": 0, "kept": 5},
+ "summary": {"summary_md": "...", "covered_turns": 0, "covered_messages": 0,
+             "input_tokens": null, "created_at": "..."} | null,
+ "auto_compress_pct": 90}
+```
+`last_input_tokens` 只在上一轮由服务商返回真实 usage 时才非空；`last_usage_tokens` 是上一轮的
+输入量（含估算），`last_usage_source` 标明来源，前端据此显示「实际输入 / 估算」。
+`auto_compress_pct` 是相对**可用预算**（`budget`）的触发阈值：上一轮输入达到预算的 90% 时，
+下一轮开始前自动压缩较早对话；单看窗口百分比可能永远到不了（输出预留了 `max_tokens`）。
+
+### POST /api/conversations/{conversation_id}/compress
+body `{"keep_recent_turns": int = 4}`（1–12）
+把较早的轮次交给模型生成结构化摘要（已确认结论 / 涉及文件与符号 / 未决问题 / 用户约束），
+存入 `conversation_summaries` 表；**原始消息不删除**，下一轮请求用摘要替换被覆盖的轮次。
+这些轮次的工具调用（读了哪些文件、跑了哪些命令）会从 checkpoint 里提取成简短摘录一并交给
+模型，避免摘要只记得问答、丢掉实际读过的内容。
+→ `{"summary_md": str, "covered_turns": int, "covered_messages": int,
+"input_tokens": int | null, "created_at": str}`。
+没有可压缩的更早轮次时 400；模型失败 400 且不写入任何摘要。
+
+### DELETE /api/conversations/{conversation_id}/compress
+删除当前摘要，恢复使用完整历史。→ `{"ok": true}`
+
 ### POST /api/conversations/{conversation_id}/messages  （SSE, `text/event-stream`）
-body `{"content": str, "use_context": bool}`
+body `{"content": str, "use_context": bool, "graph_anchor"?: str}`
 `use_context` 只在片段对话里有意义，默认 `false`：此时模型只看得到选中的那段代码，
 prompt 里明确禁止主动去别处读文件，也不会返回 citation。用户在输入框打开「联系上下文」
 后传 `true`，才会追加同文件内的相关片段并允许检索。
@@ -191,10 +236,19 @@ prompt 里明确禁止主动去别处读文件，也不会返回 citation。用�
 - `citation` `{path,start_line,end_line,symbol}` —— 引用的代码位置
 - `tool_call` `{name, args, call_id}`
 - `tool_result` `{call_id, ok, summary}`
+- `usage` `{kind, model, input_tokens, output_tokens, total_tokens, context_window,
+  context_used, context_pct, ttft_ms, duration_ms, tokens_per_second,
+  turn_output_tokens, model_calls, source}` —— 每次模型调用结束后发一次；
+  `source="provider"` 表示数字来自服务商 usage，`"estimate"` 表示本地估算；
+  `kind="answer"` 是正常回答，`"summary"` 是工具轮次耗尽后的收尾调用
 - `approval_required` `{id, kind, payload}` —— 需要用户授权，流随后结束
 - `message` `{message: Message}` —— 本回合最终落库的助手消息
 - `error` `{detail}`
 - `done` `{}`
+
+历史不再按固定条数截断：`agent` 节点按 `context_window` 计算 prompt 预算（默认只用 80%），
+固定保留当前问题与最近 4 轮，其余旧轮次在预算内从新到旧补入；工具调用与结果作为整体保留，
+不会拆开。已有摘要时，摘要覆盖的轮次不再发送，摘要注入 system prompt。
 
 占位标题（`新对话` / `项目问答` / `foo.py:12-30` / `<项目> · 阅读笔记`）会在 `finalize` 里被
 替换成根据回答整理的知识点标题，并 emit `status.stage="title"`；用户手动改过的标题不会被覆盖。

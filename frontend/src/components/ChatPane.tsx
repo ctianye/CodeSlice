@@ -7,6 +7,7 @@ import { baseName } from '../lib/citations'
 import { useApp } from '../state/AppState'
 import { ApprovalCard } from './ApprovalCard'
 import { Composer } from './Composer'
+import { ContextMeter } from './ContextMeter'
 import { EmptyState, ErrorNote, Loading } from './Feedback'
 import { Icon } from './Icon'
 import { MessageBubble } from './MessageBubble'
@@ -381,6 +382,11 @@ export function ChatPane({ snippet, onSnippetConsumed }: ChatPaneProps): ReactNo
         useContext={useContext}
         onToggleContext={setUseContext}
         draft={draft}
+        contextMeter={
+          activeConversationId ? (
+            <ContextMeter conversationId={activeConversationId} busy={chat.busy} />
+          ) : null
+        }
         onSend={sendMessage}
         onStop={chat.stop}
       />
