@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 APP_NAME = "CodeSlice"
-VERSION = "0.3.4"
+VERSION = "0.3.5"
 
 
 def _default_data_dir() -> Path:

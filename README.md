@@ -122,6 +122,7 @@ references; they do not assert semantic similarity.
 ## 目录
 
 - [实战演示](#实战演示)
+- [v0.3.5 更新](#v035-更新)
 - [v0.3.4 更新](#v034-更新)
 - [v0.3.3 更新](#v033-更新)
 - [v0.3.2 更新](#v032-更新)
@@ -145,6 +146,49 @@ references; they do not assert semantic similarity.
 - [许可](#许可)
 
 ---
+
+## v0.3.5 更新
+
+- **任意文本源码可编辑**：`.cpp` / `.py` / `.ts` 等文本文件工具栏都有「编辑」开关，编辑态用
+  Monaco 直接改，`Ctrl/⌘+S` 或「保存」写回磁盘；保存带 mtime 校验，文件在打开后被外部改过
+  会拒绝覆盖。二进制、被截断的文件和历史版本仍保持只读。
+- **AI Tab 补全**：编辑时打开「AI 补全」，停笔约 220ms 后以灰色 ghost text 给出建议，
+  `Tab` 接受、`Esc` 关闭，光标移动会取消在途请求；补全复用设置里的对话模型。
+- **模型列表与上下文窗口**：设置页可直接从当前 Base URL + Key 读取可用模型，选中后自动填入
+  上下文窗口；接口不返回窗口时按内置预设表给出建议，仍可手动修改。
+- **按窗口管理历史**：不再固定保留 30 条消息，而是按模型窗口计算 prompt 预算；当前问题与
+  最近 4 轮固定保留，旧轮次在预算内从新到旧补入，工具调用与结果成对保留、不会拆开。
+- **用量与指标**：输入框左侧的用量环显示上下文占用，点开可查看系统提示、工具定义、历史与
+  摘要的分项；每条回答显示首字延迟、tok/s 与上下文占用，刷新后仍然保留。
+- **上下文压缩**：点用量环可把较早对话压缩成摘要，原文保留、可随时恢复；摘要会带上这几轮
+  读过的文件与命令。上一轮输入达到可用预算的 90% 时，下一轮自动压缩。
+- **发布**：版本号统一到 0.3.5，标签为 `v0.3.5`。
+
+<details>
+<summary>English</summary>
+
+- **Edit any text source file** (`.cpp`, `.py`, `.ts`, …) from the toolbar, then save
+  with `Ctrl/⌘+S`; saves check the file's mtime and refuse to overwrite a file that
+  changed on disk. Binaries, truncated files, and history revisions stay read-only.
+- **AI Tab completion** while editing: after ~220ms idle the configured chat model
+  proposes gray ghost text; `Tab` accepts, `Esc` dismisses, and moving the caret
+  cancels the request.
+- **Model discovery and context window**: read the available models from the
+  configured endpoint and key, then fill the context window automatically (presets
+  cover gateways that omit it; the value stays editable).
+- **History is chosen by the model's window** instead of a fixed 30-message cap:
+  the current question and the newest four turns are pinned, older turns join while
+  they fit, and tool call/result pairs are never split.
+- **Usage ring and per-answer stats**: the composer shows context usage with a
+  breakdown; every answer reports first-token latency, tokens per second, and
+  context usage, and the numbers survive a reload.
+- **Context compression**: fold older turns into a summary from the usage ring
+  (raw messages stay and the summary can be undone). The summary includes a recap
+  of the files read and commands run, and compression runs automatically when the
+  previous prompt reached 90% of the usable budget.
+- **Release:** version bumped to 0.3.5; tag `v0.3.5`.
+
+</details>
 
 ## v0.3.4 更新
 
