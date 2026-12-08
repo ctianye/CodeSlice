@@ -12,8 +12,8 @@ from pydantic import BaseModel, Field
 
 from app.api.deps import TokenDep
 from app.indexing.indexer import start_index_job
+from app.models import catalog, embeddings
 from app.models import config as model_config
-from app.models import embeddings
 from app.services import ollama
 from app.storage import repo
 
@@ -32,6 +32,7 @@ class ChatBody(BaseModel):
     base_url: str | None = None
     temperature: float | None = Field(default=None, ge=0, le=2)
     max_tokens: int | None = Field(default=None, ge=1024, le=262144)
+    context_window: int | None = Field(default=None, ge=catalog.MIN_CONTEXT_WINDOW, le=catalog.MAX_CONTEXT_WINDOW)
     system_prompt: str | None = Field(default=None, max_length=20000)
     qa_prompt: str | None = Field(default=None, max_length=20000)
     note_prompt: str | None = Field(default=None, max_length=20000)
@@ -50,9 +51,32 @@ class SettingsBody(BaseModel):
     embedding: EmbeddingBody | None = None
 
 
+class ModelsBody(BaseModel):
+    """Optional overrides so the list can be tested before saving a config."""
+
+    protocol: str | None = None
+    base_url: str | None = None
+    api_key: str | None = None
+
+
 @router.get("/model")
 def get_model_settings(_: TokenDep) -> dict[str, Any]:
     return model_config.public_settings()
+
+
+@router.post("/models")
+def list_available_models(body: ModelsBody, _: TokenDep) -> dict[str, Any]:
+    """Models under the given (or currently saved) endpoint + key."""
+    cfg = model_config.load_settings().chat
+    protocol = body.protocol or cfg.protocol
+    if protocol not in ("openai-compatible", "anthropic"):
+        raise HTTPException(status_code=400, detail=f"unsupported protocol: {protocol}")
+    base_url = body.base_url if body.base_url is not None else cfg.base_url
+    api_key = (body.api_key or "").strip() or model_config.get_api_key("chat")
+    if not api_key:
+        raise HTTPException(status_code=400, detail="api key not configured")
+    models = catalog.list_models(protocol, base_url, api_key)
+    return {"models": models, "count": len(models)}
 
 
 @router.put("/model")

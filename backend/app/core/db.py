@@ -59,6 +59,18 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, created_at);
 
+-- One active compression result per conversation. Raw messages stay in
+-- ``messages`` so the UI history and the user's ability to undo are untouched;
+-- the next turn swaps the covered turns for this summary in the prompt.
+CREATE TABLE IF NOT EXISTS conversation_summaries (
+    conversation_id  TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+    summary_md       TEXT NOT NULL,
+    covered_turns    INTEGER NOT NULL DEFAULT 0,
+    covered_messages INTEGER NOT NULL DEFAULT 0,
+    input_tokens     INTEGER,
+    created_at       TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS indexed_files (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     project_id  INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,

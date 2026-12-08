@@ -922,3 +922,283 @@
 
 
 
+
+/* Per-answer latency/throughput/context statistics. */
+.usage-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 5px;
+  font-size: 10.5px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-line.muted {
+  font-style: italic;
+}
+
+.usage-line .warm {
+  color: var(--warn);
+}
+
+.usage-line .hot {
+  color: var(--danger);
+}
+
+/* ---------------------------- context meter ------------------------------- */
+
+.context-chip {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 1px 7px 1px 2px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text-faint);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.context-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--text-dim);
+}
+
+.context-chip .context-ring-track {
+  fill: none;
+  stroke: color-mix(in srgb, var(--border-strong) 75%, transparent);
+  stroke-width: 3;
+}
+
+.context-chip .context-ring-value {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 3;
+  stroke-linecap: round;
+  transition: stroke-dashoffset var(--dur) var(--ease);
+}
+
+.context-chip.warm .context-ring-value {
+  stroke: var(--warn);
+}
+
+.context-chip.hot .context-ring-value {
+  stroke: var(--danger);
+}
+
+.context-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-modal) - 1);
+}
+
+.context-pop {
+  position: fixed;
+  z-index: var(--z-modal);
+  width: 348px;
+  padding: 12px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-panel);
+  box-shadow: var(--shadow-3);
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.context-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.context-pop-head strong {
+  font-size: 12px;
+  color: var(--text);
+}
+
+.context-empty {
+  padding: 10px 0;
+  color: var(--text-faint);
+}
+
+.context-total {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.context-number {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.context-pct {
+  font-size: 11px;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.context-pct.warm {
+  color: var(--warn);
+}
+
+.context-pct.hot {
+  color: var(--danger);
+}
+
+.context-source {
+  margin-left: auto;
+  font-size: 9.5px;
+  color: var(--text-faint);
+}
+
+.context-bar {
+  display: flex;
+  height: 6px;
+  margin: 8px 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.context-seg {
+  height: 100%;
+}
+
+.seg-system {
+  background: var(--accent);
+}
+
+.seg-tools {
+  background: color-mix(in srgb, var(--accent) 45%, var(--text-faint));
+}
+
+.seg-history {
+  background: var(--ok);
+}
+
+.seg-summary {
+  background: var(--warn);
+}
+
+.context-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.context-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.context-row .dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 6px;
+  border-radius: 50%;
+}
+
+.context-row .dot.seg-system {
+  background: var(--accent);
+}
+
+.context-row .dot.seg-tools {
+  background: color-mix(in srgb, var(--accent) 45%, var(--text-faint));
+}
+
+.context-row .dot.seg-history {
+  background: var(--ok);
+}
+
+.context-row .dot.seg-summary {
+  background: var(--warn);
+}
+
+.context-row .value {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.context-note {
+  margin-top: 8px;
+  font-size: 9.5px;
+  color: var(--text-faint);
+  line-height: 1.5;
+}
+
+.context-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 9px;
+  padding: 7px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--warn-soft);
+  color: var(--text-dim);
+  line-height: 1.45;
+}
+
+.context-summary button {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+.context-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.context-controls label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  color: var(--text-faint);
+}
+
+.context-controls select {
+  height: 24px;
+  padding: 0 4px;
+  font-size: 10.5px;
+}
+
+.context-controls .primary {
+  margin-left: auto;
+}
+
+.context-hint {
+  margin-top: 7px;
+  font-size: 9.5px;
+  color: var(--text-faint);
+}
+
+.context-message {
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.context-message.error {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.context-message.ok {
+  color: var(--ok);
+  background: var(--ok-soft);
+}

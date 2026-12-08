@@ -47,12 +47,14 @@ from langgraph.graph.message import add_messages
 from langgraph.types import Command, interrupt
 
 from app.agent import checkpoints, node_config, prompts
+from app.agent import context as context_select
+from app.agent import tokens as token_est
 from app.agent import tools as agent_tools
 from app.core.errors import ConfigMissing, NotFound
 from app.graph import service as graph_service
 from app.models import config as model_config
 from app.retrieval import hybrid
-from app.services import git_service, notegen, paths, textio
+from app.services import context_summary, git_service, notegen, paths, textio
 from app.storage import repo
 
 log = logging.getLogger(__name__)
@@ -123,6 +125,10 @@ class AgentState(TypedDict, total=False):
     # plain answer; ``finalize`` then asks for a summary instead of giving up.
     rounds_exhausted: bool
     last_ai: dict[str, Any] | None
+    # Usage of the newest model call in this turn plus cumulative output tokens.
+    last_usage: dict[str, Any] | None
+    turn_output_tokens: int
+    model_calls: int
     error: str | None
 
 
@@ -282,7 +288,7 @@ def _apply_model_name(model: Any, name: str) -> Any:
         return model
 
 
-def _build_model(config: dict[str, Any]) -> Any:
+def _build_model(config: dict[str, Any], stream_usage: bool | None = True) -> Any:
     """Build the chat model with the agent node's temperature/token budget.
 
     Test doubles monkeypatch ``build_chat_model`` with a zero-argument callable, so
@@ -295,6 +301,8 @@ def _build_model(config: dict[str, Any]) -> Any:
     max_tokens = config.get("max_tokens")
     if isinstance(max_tokens, int) and not isinstance(max_tokens, bool):
         kwargs["max_tokens"] = max_tokens
+    if stream_usage is not None:
+        kwargs["stream_usage"] = stream_usage
     try:
         model = model_config.build_chat_model(**kwargs)
     except TypeError:  # a stubbed builder without the override parameters
@@ -302,14 +310,117 @@ def _build_model(config: dict[str, Any]) -> Any:
     return _apply_model_name(model, str(config.get("model") or "").strip())
 
 
-def _usage_tokens(message: Any) -> int | None:
-    """Total tokens billed by the provider, when it reported them."""
+# Gateways that reject ``stream_options`` fail the request before any token is
+# emitted; the agent retries once without usage instead of losing the answer.
+_STREAM_USAGE_HINTS = ("stream_options", "include_usage", "stream_usage")
+
+
+def _looks_like_stream_usage_error(exc: BaseException) -> bool:
+    text = f"{type(exc).__name__}: {exc}".lower()
+    return any(hint in text for hint in _STREAM_USAGE_HINTS)
+
+
+def _stream_into(stream: Any) -> tuple[AIMessageChunk | None, float | None, Exception | None]:
+    """Consume a stream, emitting text deltas; hand partial results back on error."""
+    accumulated: AIMessageChunk | None = None
+    first_token_at: float | None = None
+    try:
+        for chunk in stream:
+            accumulated = chunk if accumulated is None else accumulated + chunk
+            delta = _text_of(chunk)
+            if delta:
+                if first_token_at is None:
+                    first_token_at = time.monotonic()
+                _emit({"type": "token", "delta": delta})
+    except Exception as exc:
+        return accumulated, first_token_at, exc
+    return accumulated, first_token_at, None
+
+
+def _usage_details(message: Any) -> dict[str, Any]:
+    """Exact provider counts when reported; ``source`` marks which part is exact."""
     usage = getattr(message, "usage_metadata", None)
     if isinstance(usage, dict):
-        total = usage.get("total_tokens")
-        if isinstance(total, int) and total >= 0:
-            return total
-    return None
+        raw_in = usage.get("input_tokens")
+        raw_out = usage.get("output_tokens")
+        if isinstance(raw_in, int) or isinstance(raw_out, int):
+            input_tokens = int(raw_in or 0)
+            output_tokens = int(raw_out or 0)
+            return {
+                "input_tokens": input_tokens,
+                "output_tokens": output_tokens,
+                "total_tokens": int(usage.get("total_tokens") or input_tokens + output_tokens),
+                "source": "provider",
+            }
+    meta = getattr(message, "response_metadata", None)
+    token_usage = meta.get("token_usage") if isinstance(meta, dict) else None
+    if not isinstance(token_usage, dict):
+        token_usage = meta.get("usage") if isinstance(meta, dict) else None
+    if isinstance(token_usage, dict):
+        raw_in = token_usage.get("prompt_tokens", token_usage.get("input_tokens"))
+        raw_out = token_usage.get("completion_tokens", token_usage.get("output_tokens"))
+        if isinstance(raw_in, int) or isinstance(raw_out, int):
+            input_tokens = int(raw_in or 0)
+            output_tokens = int(raw_out or 0)
+            return {
+                "input_tokens": input_tokens,
+                "output_tokens": output_tokens,
+                "total_tokens": int(token_usage.get("total_tokens") or input_tokens + output_tokens),
+                "source": "provider",
+            }
+    return {}
+
+
+def _usage_event(
+    message: Any,
+    payload: list[AnyMessage],
+    *,
+    started: float,
+    first_token_at: float | None,
+    finished: float,
+    config: dict[str, Any],
+    state: AgentState,
+    kind: str = "answer",
+    tools_bound: bool = True,
+) -> dict[str, Any]:
+    """One ``usage`` event: latency, throughput and how full the window is."""
+    details = _usage_details(message)
+    input_tokens = details.get("input_tokens")
+    output_tokens = details.get("output_tokens")
+    if not isinstance(input_tokens, int):
+        input_tokens = token_est.estimate_messages_tokens(payload)
+        if tools_bound:
+            input_tokens += token_est.estimate_tool_tokens(agent_tools.bound_tools())
+        details["source"] = "estimate"
+    if not isinstance(output_tokens, int):
+        output_tokens = token_est.estimate_text_tokens(_text_of(message))
+        details["source"] = "estimate"
+    total_tokens = details.get("total_tokens")
+    if not isinstance(total_tokens, int):
+        total_tokens = input_tokens + output_tokens
+
+    chat = model_config.load_settings().chat
+    context_window = max(1, int(chat.context_window))
+    generation_seconds = max(0.001, finished - (first_token_at if first_token_at is not None else started))
+    turn_output = int(state.get("turn_output_tokens") or 0) + output_tokens
+    calls = int(state.get("model_calls") or 0) + 1
+    return {
+        "type": "usage",
+        "kind": kind,
+        "model": str(config.get("model") or chat.model or ""),
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "total_tokens": total_tokens,
+        "context_window": context_window,
+        "context_used": input_tokens,
+        "context_pct": round(min(100.0, input_tokens / context_window * 100), 1),
+        "ttft_ms": int((first_token_at - started) * 1000) if first_token_at is not None else None,
+        "duration_ms": int((finished - started) * 1000),
+        "tokens_per_second": round(output_tokens / generation_seconds, 1) if output_tokens else None,
+        "turn_output_tokens": turn_output,
+        "model_calls": calls,
+        "source": details.get("source", "estimate"),
+    }
 
 
 def _elapsed_ms(started: float) -> int:
@@ -359,6 +470,27 @@ def prepare(state: AgentState) -> dict[str, Any]:
     # very next turn; a bad stored row must not break the turn, hence the fallback.
     config = _node_config("prepare")
     top_k = max(1, min(20, int(config.get("retrieval_top_k") or 6)))
+
+    # Last turn's prompt was close to the usable budget: fold the oldest turns
+    # into a summary before building this prompt. Failures only mean the
+    # selection below has less room, never that the question goes unanswered.
+    conversation_id = state.get("conversation_id")
+    last_usage = state.get("last_usage")
+    if conversation_id and isinstance(last_usage, dict):
+        used = last_usage.get("input_tokens")
+        chat = model_config.load_settings().chat
+        budget = token_est.prompt_budget(chat.context_window, chat.max_tokens)
+        if isinstance(used, int) and used >= int(budget * context_summary.AUTO_COMPRESS_PCT / 100):
+            _emit({"type": "status", "stage": "summarize", "detail": "上下文接近上限，正在压缩较早对话"})
+            checkpoint_messages = list(state.get("messages") or [])
+            context_summary.auto_compress(
+                str(conversation_id),
+                used,
+                budget,
+                tool_digest_loader=lambda start, end: context_select.tool_digest(
+                    checkpoint_messages, start, end
+                ),
+            )
     # Snippet conversations look only at the selected code unless the user turned
     # on "联系上下文": retrieving neighbours made the answer drift into other files.
     snippet = state.get("mode") == "snippet" and bool(state.get("file_path"))
@@ -453,6 +585,9 @@ def prepare(state: AgentState) -> dict[str, Any]:
         "project_name": project["name"],
         "pending_calls": [],
         "tool_rounds": 0,
+        "last_usage": None,
+        "turn_output_tokens": 0,
+        "model_calls": 0,
     }
 
 
@@ -461,33 +596,66 @@ def agent(state: AgentState) -> dict[str, Any]:
     config = _node_config("agent")
     started = time.monotonic()
     model = _build_model(config)
-    bound = model.bind_tools(agent_tools.bound_tools())
+    tools = agent_tools.bound_tools()
+    bound = model.bind_tools(tools)
 
-    history = _history_window(list(state.get("messages") or []))
+    # History is chosen by token budget, not message count: the newest turns and
+    # the current question are pinned, older ones join if they fit, and a stored
+    # summary replaces the turns it already covers.
+    chat = model_config.load_settings().chat
+    summary = repo.get_conversation_summary(state["conversation_id"]) if state.get("conversation_id") else None
+    system_text = context_select.system_with_summary(state.get("system") or prompts.BASE, summary)
+    history_budget = token_est.prompt_budget(chat.context_window, chat.max_tokens)
+    history_budget -= token_est.estimate_text_tokens(system_text)
+    history_budget -= token_est.estimate_tool_tokens(tools)
+    history = context_select.select_history(
+        list(state.get("messages") or []),
+        budget_tokens=max(1024, history_budget),
+        summary=summary,
+        keep_recent_turns=4,
+    )
     payload: list[AnyMessage] = [
-        SystemMessage(content=state.get("system") or prompts.BASE),
+        SystemMessage(content=system_text),
         *history,
     ]
 
-    accumulated: AIMessageChunk | None = None
-    try:
-        for chunk in bound.stream(payload):
-            accumulated = chunk if accumulated is None else accumulated + chunk
-            delta = _text_of(chunk)
-            if delta:
-                _emit({"type": "token", "delta": delta})
-    except Exception as exc:
-        log.exception("model call failed")
+    accumulated, first_token_at, error = _stream_into(bound.stream(payload))
+    if (
+        error is not None
+        and accumulated is None
+        and first_token_at is None
+        and _looks_like_stream_usage_error(error)
+    ):
+        # Nothing was shown yet, so one clean retry cannot duplicate output.
+        log.warning("provider rejected stream usage; retrying without it")
+        try:
+            retry_bound = _build_model(config, stream_usage=False).bind_tools(agent_tools.bound_tools())
+            accumulated, first_token_at, error = _stream_into(retry_bound.stream(payload))
+        except Exception as build_exc:  # pragma: no cover - construction failure
+            error = build_exc
+    if error is not None:
+        log.error("model call failed", exc_info=error)
         node_config.record_run(
             "agent",
             last_duration_ms=_elapsed_ms(started),
-            last_error=f"{type(exc).__name__}: {exc}",
+            last_error=f"{type(error).__name__}: {error}",
         )
-        return {"error": f"{type(exc).__name__}: {exc}", "pending_calls": []}
+        return {"error": f"{type(error).__name__}: {error}", "pending_calls": []}
 
     if accumulated is None:
         node_config.record_run("agent", last_duration_ms=_elapsed_ms(started), last_error="model returned no output")
         return {"error": "model returned no output", "pending_calls": []}
+
+    usage = _usage_event(
+        accumulated,
+        payload,
+        started=started,
+        first_token_at=first_token_at,
+        finished=time.monotonic(),
+        config=config,
+        state=state,
+    )
+    _emit(usage)
 
     message = AIMessage(
         content=accumulated.content,
@@ -521,7 +689,9 @@ def agent(state: AgentState) -> dict[str, Any]:
 
     node_config.record_run(
         "agent",
-        last_tokens=_usage_tokens(accumulated),
+        last_tokens=usage["total_tokens"],
+        last_ttft_ms=usage["ttft_ms"],
+        last_tokens_per_second=usage["tokens_per_second"],
         last_duration_ms=_elapsed_ms(started),
         last_tool_calls=len(calls),
         last_round=rounds,
@@ -532,6 +702,9 @@ def agent(state: AgentState) -> dict[str, Any]:
         "tool_rounds": rounds,
         "rounds_exhausted": exhausted,
         "last_ai": {"content": _text_of(message), "tool_calls": calls},
+        "last_usage": usage,
+        "turn_output_tokens": usage["turn_output_tokens"],
+        "model_calls": usage["model_calls"],
     }
 
 
@@ -755,10 +928,12 @@ def _summary_after_exhausted_rounds(state: AgentState) -> str:
     that dead end into the answer the user was waiting for.
     """
     messages = list(state.get("messages") or [])
+    config = _node_config("agent")
     try:
         # Same model settings as the turn that produced these messages: the
-        # finalize node has no model/temperature/max_tokens of its own.
-        model = _build_model(_node_config("agent"))
+        # finalize node has no model/temperature/max_tokens of its own. Usage is
+        # estimated here: the retry is a rescue, not worth a stream_options retry.
+        model = _build_model(config, stream_usage=False)
     except Exception:  # pragma: no cover - a broken config keeps the apology path
         log.warning("could not build a model for the exhausted-round summary", exc_info=True)
         return ""
@@ -775,16 +950,25 @@ def _summary_after_exhausted_rounds(state: AgentState) -> str:
     # Stream the retry like a normal answer: the user has already waited through
     # the whole tool loop, and a silent pause followed by a wall of text reads as
     # a hang. ``_emit`` is the same channel ``agent`` uses for its tokens.
-    accumulated: AIMessageChunk | None = None
-    try:
-        for chunk in model.stream(payload):
-            accumulated = chunk if accumulated is None else accumulated + chunk
-            delta = _text_of(chunk)
-            if delta:
-                _emit({"type": "token", "delta": delta})
-    except Exception:
-        log.warning("exhausted-round summary call failed", exc_info=True)
+    started = time.monotonic()
+    accumulated, first_token_at, error = _stream_into(model.stream(payload))
+    if error is not None:
+        log.warning("exhausted-round summary call failed", exc_info=error)
         return ""
+    if accumulated is not None:
+        _emit(
+            _usage_event(
+                accumulated,
+                payload,
+                started=started,
+                first_token_at=first_token_at,
+                finished=time.monotonic(),
+                config=config,
+                state=state,
+                kind="summary",
+                tools_bound=False,
+            )
+        )
     return _text_of(accumulated).strip()
 
 
@@ -811,6 +995,10 @@ def finalize(state: AgentState) -> dict[str, Any]:
     text = _text_of(chosen) if chosen is not None else ""
     citations = _dedupe_citations(list(state.get("citations") or []))
     meta: dict[str, Any] = {"stages": ["retrieve", "plan", "execute", "summarize"]}
+    last_usage = state.get("last_usage")
+    if isinstance(last_usage, dict):
+        # Kept per message so the statistics survive a reload, not just the stream.
+        meta["usage"] = last_usage
     # A message that carried tool_calls was on its way to another tool, not to an
     # answer: its text is a preamble ("我先看一下项目结构"), so an exhausted turn
     # must still summarise instead of handing that preamble over as the answer.
@@ -934,6 +1122,22 @@ def build_graph():
 
 def _config(conversation_id: str) -> dict[str, Any]:
     return {"configurable": {"thread_id": conversation_id}}
+
+
+def tool_digest_for(conversation_id: str, start_turn: int, end_turn: int) -> str:
+    """Tool-call recap for compression, read from the conversation checkpoint.
+
+    The manual compression route has no graph state in hand; this loads it so the
+    summary can still mention the files read and commands run while covering
+    those turns. Any failure yields an empty digest, never a failed compression.
+    """
+    try:
+        snapshot = build_graph().get_state(_config(conversation_id))
+        messages = list(snapshot.values.get("messages") or []) if snapshot.values else []
+    except Exception:  # pragma: no cover - compression still works without it
+        log.warning("could not read checkpoint for tool digest", exc_info=True)
+        return ""
+    return context_select.tool_digest(messages, start_turn, end_turn)
 
 
 # --------------------------------------------------------------------------- #

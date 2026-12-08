@@ -4,6 +4,8 @@ import { CitationChip } from './CitationChip'
 import { Icon } from './Icon'
 import type { IconName } from './Icon'
 import { Markdown } from './Markdown'
+import { UsageLine } from './UsageLine'
+import { readUsage } from '../lib/tokens'
 
 const ROLE: Record<string, { className: string; label: string; icon: IconName }> = {
   user: { className: 'user', label: '你', icon: 'user' },
@@ -20,6 +22,7 @@ interface MessageBubbleProps {
 
 export function MessageBubble({ message, onGenerateNote, noteBusy }: MessageBubbleProps): ReactNode {
   const role = ROLE[message.role] ?? ROLE.assistant
+  const usage = message.role === 'assistant' ? readUsage(message.meta) : null
 
   return (
     <div className={`msg ${role.className}`}>
@@ -45,6 +48,8 @@ export function MessageBubble({ message, onGenerateNote, noteBusy }: MessageBubb
           ))}
         </div>
       ) : null}
+
+      {usage ? <UsageLine usage={usage} /> : null}
 
       {onGenerateNote ? (
         <div className="msg-actions">

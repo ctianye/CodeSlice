@@ -210,6 +210,8 @@ export interface ModelConfig {
   temperature: number
   /** Extra output tokens. Returned by the backend but absent from the contract. */
   max_tokens: number
+  /** Prompt + answer room reported by the provider, a preset, or the user. */
+  context_window: number
   system_prompt: string
   qa_prompt: string
   note_prompt: string
@@ -245,6 +247,49 @@ export interface ModelTestResult {
   ok: boolean
   latency_ms: number | null
   detail: string
+}
+
+/** One entry from GET {base}/v1/models, with a window guess when the API omits it. */
+export interface ModelCatalogEntry {
+  id: string
+  owned_by: string | null
+  context_window: number | null
+  context_source: 'api' | 'preset' | null
+}
+
+export interface ModelCatalogResult {
+  models: ModelCatalogEntry[]
+  count: number
+}
+
+/** Active compression result for one conversation; raw messages stay intact. */
+export interface ContextSummary {
+  summary_md: string
+  covered_turns: number
+  covered_messages: number
+  input_tokens: number | null
+  created_at: string
+}
+
+export interface ContextUsage {
+  context_window: number
+  max_tokens: number
+  budget: number
+  estimated: {
+    system: number
+    tools: number
+    history: number
+    summary: number
+    total: number
+  }
+  last_input_tokens: number | null
+  /** Newest call's input size, whether provider-reported or estimated. */
+  last_usage_tokens: number | null
+  last_usage_source: 'provider' | 'estimate' | null
+  last_context_pct: number
+  turns: { total: number; covered: number; kept: number }
+  summary: ContextSummary | null
+  auto_compress_pct: number
 }
 
 /* ---------------------------------- ollama --------------------------------- */
@@ -387,6 +432,24 @@ export interface ResumeBody {
 
 /* ----------------------------------- SSE ----------------------------------- */
 
+/** Token/latency numbers for one model call; exact when `source` is provider. */
+export interface UsageInfo {
+  kind: 'answer' | 'summary'
+  model: string
+  input_tokens: number
+  output_tokens: number
+  total_tokens: number
+  context_window: number
+  context_used: number
+  context_pct: number
+  ttft_ms: number | null
+  duration_ms: number
+  tokens_per_second: number | null
+  turn_output_tokens: number
+  model_calls: number
+  source: 'provider' | 'estimate'
+}
+
 export type AgentStage =
   | 'classify'
   | 'retrieve'
@@ -436,6 +499,9 @@ export interface AgentEventError {
   type: 'error'
   detail: string
 }
+export interface AgentEventUsage extends UsageInfo {
+  type: 'usage'
+}
 export interface AgentEventDone {
   type: 'done'
 }
@@ -448,6 +514,7 @@ export type AgentEvent =
   | AgentEventToolResult
   | AgentEventApprovalRequired
   | AgentEventMessage
+  | AgentEventUsage
   | AgentEventError
   | AgentEventDone
 
