@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { memo, useEffect, useRef } from 'react'
 import { attachCodeFontWheelZoom, codeLineHeight } from '../lib/codeFont'
 import { useApp } from '../state/AppState'
+import { registerAiCompletion } from './editor/aiCompletion'
 import { registerCodeNavigation } from './editor/codeNavigation'
 
 // Serve Monaco from the bundle (scripts/copy-monaco.mjs copies node_modules →
@@ -101,6 +102,10 @@ export const CodeViewer = memo(function CodeViewer({
         // normal source files and let large generated files opt out so dragging
         // stays responsive.
         selectionHighlight: value.length < 200_000,
+        // No language services are registered, so Monaco's quick-suggest list
+        // would only offer word repeats — competing with AI ghost text for the
+        // same keystrokes. Ctrl+Space still opens it on demand.
+        quickSuggestions: false,
         matchBrackets: 'never',
         renderLineHighlight: 'line',
         minimap: { enabled: false },
@@ -131,6 +136,7 @@ export const CodeViewer = memo(function CodeViewer({
       }}
       beforeMount={(monaco) => {
         registerCodeNavigation(monaco)
+        registerAiCompletion(monaco)
         monaco.editor.defineTheme('codeslice-dark', {
           base: 'vs-dark',
           inherit: true,

@@ -49,6 +49,11 @@ export interface FileContent {
   exists?: boolean
 }
 
+/** Result of POST /api/completion: the text to insert at the caret. */
+export interface CompletionResult {
+  completion: string
+}
+
 /** The single scope every panel reads from: the work tree, or one commit. */
 export type RevisionScope =
   | { kind: 'worktree' }

@@ -27,6 +27,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api import (
+    completion,
     conversations,
     graph_api,
     graph_code,
@@ -151,6 +152,7 @@ def create_app() -> FastAPI:
         graph_api.router,
         graph_code.router,
         navigation.router,
+        completion.router,
         updates.router,
     ):
         app.include_router(module, prefix="/api")

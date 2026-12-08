@@ -228,12 +228,20 @@ def public_settings() -> dict[str, Any]:
 # --------------------------------------------------------------------------- #
 # clients
 # --------------------------------------------------------------------------- #
-def build_chat_model(temperature: float | None = None, max_tokens: int | None = None):
+def build_chat_model(
+    temperature: float | None = None,
+    max_tokens: int | None = None,
+    timeout: float | None = None,
+):
     """Return a LangChain chat model for the configured provider.
 
     ``max_tokens`` overrides the saved budget for one call. Reasoning models bill
     their hidden reasoning against the same limit, so a call that needs a long
     visible answer can ask for more room than the user's default.
+
+    ``timeout`` (seconds) overrides the two-minute default for one call; Tab
+    completion passes a short one so a slow provider cannot leave ghost text
+    hanging around the caret.
     """
     ms = load_settings()
     cfg = ms.chat
@@ -255,6 +263,7 @@ def build_chat_model(temperature: float | None = None, max_tokens: int | None = 
             "api_key": api_key,
             "temperature": temp,
             "max_tokens": budget,
+            "timeout": 120 if timeout is None else timeout,
         }
         if cfg.base_url:
             kwargs["base_url"] = cfg.base_url
@@ -267,7 +276,7 @@ def build_chat_model(temperature: float | None = None, max_tokens: int | None = 
         "api_key": api_key,
         "temperature": temp,
         "max_tokens": budget,
-        "timeout": 120,
+        "timeout": 120 if timeout is None else timeout,
     }
     if cfg.base_url:
         kwargs["base_url"] = cfg.base_url

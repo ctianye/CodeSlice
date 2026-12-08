@@ -7,6 +7,7 @@ import type {
   CommandRule,
   CodeAnnotation,
   CommandRuleCreateBody,
+  CompletionResult,
   Conversation,
   ConversationDetail,
   CreateConversationBody,
@@ -249,6 +250,18 @@ export const saveFile = (
     method: 'PUT',
     body: { path, content, expected_mtime: expectedMtime ?? null },
   })
+
+/**
+ * Ask the configured chat model for a Tab completion at the caret.
+ *
+ * The buffer around the caret travels in the body, so unsaved drafts complete
+ * too; the backend never reads the file from disk for this call.
+ */
+export const completeCode = (
+  body: { path: string; language: string; prefix: string; suffix: string },
+  signal?: AbortSignal,
+): Promise<CompletionResult> =>
+  request<CompletionResult>('/api/completion', { method: 'POST', body, signal })
 
 /**
  * URL for a raw image referenced by a Markdown file.

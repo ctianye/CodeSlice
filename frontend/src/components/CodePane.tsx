@@ -26,6 +26,7 @@ import type { FrameZoneItem } from './editor/frameZones'
 import { createFrameZones } from './editor/frameZones'
 import { frameDecorations, hoverDecorations } from './editor/decorations'
 import { attachGutterSelection } from './editor/gutterSelection'
+import { setCompletionContext, setCompletionErrorHandler } from './editor/aiCompletion'
 import { clearNavigationHoverCache, setNavigationContext } from './editor/codeNavigation'
 
 export interface SnippetSelection {
@@ -152,16 +153,22 @@ export function CodePane({ onAskSelection, onOpenFile }: CodePaneProps): ReactNo
   const [docEditing, setDocEditing] = useState(false)
   const [docDraft, setDocDraft] = useState<string | null>(null)
   /**
-   * Unsaved buffers keyed by path.
+   * Unsaved buffers keyed by `projectId:path`.
    *
    * Tabs do not keep a component per file, so switching away would otherwise
    * throw the edit away without a word. Keeping the draft here lets the tab come
    * back with its text intact; the map entry is dropped as soon as it is saved.
+   * The project id is part of the key because two projects can both contain a
+   * `README.md`, and one project's draft must never surface in the other.
    */
   const docDraftsRef = useRef<Map<string, string>>(new Map())
   const [docSaving, setDocSaving] = useState(false)
   const [docNotice, setDocNotice] = useState<string | null>(null)
   const [docError, setDocError] = useState<string | null>(null)
+  /** AI Tab completion switch; the provider is told the current buffer below. */
+  const [aiCompletion, setAiCompletion] = useState(false)
+  /** One-shot toolbar notice for a failed completion request. */
+  const [aiNotice, setAiNotice] = useState<string | null>(null)
   const [graphLocating, setGraphLocating] = useState(false)
   const [navBusy, setNavBusy] = useState(false)
   const [navFlash, setNavFlash] = useState<{
@@ -605,14 +612,44 @@ export function CodePane({ onAskSelection, onOpenFile }: CodePaneProps): ReactNo
     setNavPicker(null)
   }, [path, projectId])
 
-  // Restore an unsaved document buffer when the tab comes back.
+  // Restore an unsaved buffer when the tab comes back. Any text file can carry
+  // a draft now, so the pane re-enters edit mode instead of silently showing
+  // the on-disk version while the draft sits in the map.
   useEffect(() => {
-    if (!path || !file.data || file.data.language !== 'markdown') return
-    const kept = docDraftsRef.current.get(path)
+    if (!path || rev || projectId === null || !file.data || file.data.binary) return
+    const kept = docDraftsRef.current.get(`${projectId}:${path}`)
     if (kept === undefined) return
     setDocDraft(kept)
     setDocEditing(true)
-  }, [path, file.data])
+  }, [path, rev, projectId, file.data])
+
+  // Only an editable work-tree buffer may receive ghost text: history
+  // revisions, binaries and truncated reads have nothing safe to complete.
+  useEffect(() => {
+    const data = file.data
+    const enabled =
+      aiCompletion &&
+      docEditing &&
+      projectId !== null &&
+      Boolean(path) &&
+      Boolean(data && !data.binary && !data.truncated) &&
+      !rev
+    setCompletionContext({ enabled, projectId, path })
+    return () => setCompletionContext(null)
+  }, [aiCompletion, docEditing, projectId, path, rev, file.data])
+
+  // Ghost text itself never pops dialogs; a failing provider reports one short
+  // notice per distinct error instead of staying silent.
+  useEffect(() => {
+    setCompletionErrorHandler((message) => setAiNotice(message))
+    return () => setCompletionErrorHandler(null)
+  }, [])
+
+  useEffect(() => {
+    if (!aiNotice) return
+    const timer = window.setTimeout(() => setAiNotice(null), 3200)
+    return () => window.clearTimeout(timer)
+  }, [aiNotice])
 
   const zoneItems = useMemo<FrameZoneItem[]>(() => {
     const list = cards.data ?? []
@@ -688,8 +725,13 @@ export function CodePane({ onAskSelection, onOpenFile }: CodePaneProps): ReactNo
   const binary = Boolean(content?.binary)
   /** Markdown opens rendered; the toggle is the only way into the source. */
   const isDoc = content?.language === 'markdown'
+  /**
+   * Any non-binary work-tree text file can be edited. Truncated reads are
+   * excluded on purpose: writing the truncated buffer back would cut the file.
+   */
+  const editable = Boolean(content) && !binary && !rev && !content?.truncated
   const docText = docDraft ?? content?.content ?? ''
-  const docDirty = isDoc && docDraft !== null && docDraft !== content?.content
+  const docDirty = docDraft !== null && docDraft !== content?.content
 
   /**
    * A citation outlines a range without moving Monaco's selection, so it never
@@ -761,9 +803,12 @@ export function CodePane({ onAskSelection, onOpenFile }: CodePaneProps): ReactNo
    */
   const saveDoc = useCallback(async () => {
     if (projectId === null || !path || !content || docDraft === null) return
+    // Mirrors the toolbar gate: a history revision, binary or truncated read
+    // must never be written back over the work-tree file.
+    if (rev || content.binary || content.truncated) return
     if (docDraft === content.content) {
       setDocDraft(null)
-      docDraftsRef.current.delete(path)
+      docDraftsRef.current.delete(`${projectId}:${path}`)
       setDocNotice('没有改动')
       return
     }
@@ -772,7 +817,7 @@ export function CodePane({ onAskSelection, onOpenFile }: CodePaneProps): ReactNo
     setDocNotice(null)
     try {
       await api.saveFile(projectId, path, docDraft, content.mtime)
-      docDraftsRef.current.delete(path)
+      docDraftsRef.current.delete(`${projectId}:${path}`)
       setDocDraft(null)
       setDocNotice('已保存')
       file.reload()
@@ -785,9 +830,10 @@ export function CodePane({ onAskSelection, onOpenFile }: CodePaneProps): ReactNo
     }
   }, [projectId, path, content, docDraft, file, git])
 
-  // Ctrl/Cmd+S saves instead of letting the browser open its own dialog.
+  // Ctrl/Cmd+S saves instead of letting the browser open its own dialog. It
+  // also works from the read-only view when a draft is still parked there.
   useEffect(() => {
-    if (!docEditing) return
+    if (!docEditing && docDraft === null) return
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
         event.preventDefault()
@@ -796,7 +842,7 @@ export function CodePane({ onAskSelection, onOpenFile }: CodePaneProps): ReactNo
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [docEditing, saveDoc])
+  }, [docEditing, docDraft, saveDoc])
 
   // Drop the "已保存" note on its own so the toolbar does not keep a stale badge.
   useEffect(() => {
@@ -806,19 +852,46 @@ export function CodePane({ onAskSelection, onOpenFile }: CodePaneProps): ReactNo
   }, [docNotice])
 
   const updateDocDraft = useCallback(
-    (next: string) => {
-      if (!path) return
+    (filePath: string, next: string) => {
+      // A model swap can fire onChange for the buffer that is being replaced.
+      // Only accept text that belongs to the tab the pane is showing, otherwise
+      // one file's contents would be parked as another file's draft.
+      if (!path || filePath !== path) return
+      const key = `${projectId}:${filePath}`
       setDocDraft(next)
-      if (file.data && next === file.data.content) {
+      if (file.data && file.data.path === filePath && next === file.data.content) {
         // Typing back to the original text clears the dirty state, so drop the
         // parked buffer instead of remembering a no-op edit.
-        docDraftsRef.current.delete(path)
+        docDraftsRef.current.delete(key)
       } else {
-        docDraftsRef.current.set(path, next)
+        docDraftsRef.current.set(key, next)
       }
     },
-    [path, file],
+    [path, projectId, file],
   )
+
+  /**
+   * Turning completion on is also the moment to say why it cannot work: the
+   * provider itself stays silent on failure (a ghost text provider must not
+   * pop dialogs on every keystroke), so the configuration check lives here.
+   */
+  const toggleAiCompletion = useCallback(async () => {
+    if (aiCompletion) {
+      setAiCompletion(false)
+      return
+    }
+    try {
+      const settings = await api.getModelSettings()
+      if (!settings.chat.model || !settings.chat.api_key_configured) {
+        setAiNotice('请先在设置里配置模型和 API Key')
+        return
+      }
+    } catch (err) {
+      setAiNotice(err instanceof Error ? err.message : String(err))
+      return
+    }
+    setAiCompletion(true)
+  }, [aiCompletion])
 
   // These hooks must run before the `!project` / `!path` early returns below.
   // Otherwise opening the first file changes the hook count and React tears the
@@ -1109,10 +1182,11 @@ export function CodePane({ onAskSelection, onOpenFile }: CodePaneProps): ReactNo
             {content.truncated && !binary ? <span className="tag warn">已截断</span> : null}
             {docDirty ? <span className="tag warn">未保存</span> : null}
             {docNotice ? <span className="tag ok">{docNotice}</span> : null}
+            {aiNotice ? <span className="tag warn">{aiNotice}</span> : null}
           </>
         ) : null}
         <span className="spacer" />
-        {isDoc && !rev ? (
+        {isDoc && editable ? (
           <div className="doc-mode" role="group" aria-label="文档显示方式">
             <button
               className={docEditing ? '' : 'active'}
@@ -1136,7 +1210,35 @@ export function CodePane({ onAskSelection, onOpenFile }: CodePaneProps): ReactNo
             </button>
           </div>
         ) : null}
-        {isDoc && docEditing && !rev ? (
+        {!isDoc && editable ? (
+          <div className="doc-mode" role="group" aria-label="编辑模式">
+            <button
+              className={docEditing ? 'active' : ''}
+              onClick={() => setDocEditing((editing) => !editing)}
+              title={docEditing ? '退出编辑，未保存的草稿会保留' : '编辑源码（Ctrl+S 保存）'}
+              aria-pressed={docEditing}
+              type="button"
+            >
+              <Icon name="pencil" size={12} />
+              {docEditing ? '完成' : '编辑'}
+            </button>
+          </div>
+        ) : null}
+        {docEditing && editable && !isDoc ? (
+          <div className="doc-mode" role="group" aria-label="AI 补全">
+            <button
+              className={aiCompletion ? 'active' : ''}
+              onClick={() => void toggleAiCompletion()}
+              title={aiCompletion ? '关闭 AI 补全' : '开启 AI 补全（Tab 接受建议）'}
+              aria-pressed={aiCompletion}
+              type="button"
+            >
+              <Icon name="sparkles" size={12} />
+              AI 补全
+            </button>
+          </div>
+        ) : null}
+        {(docEditing || docDirty) && editable ? (
           <button
             className="small primary doc-save"
             onClick={() => void saveDoc()}
@@ -1449,15 +1551,16 @@ export function CodePane({ onAskSelection, onOpenFile }: CodePaneProps): ReactNo
           <MarkdownDoc path={content.path} projectId={projectId ?? 0} text={docText} />
         ) : null}
         {content && !binary && (!isDoc || docEditing) ? (
-          // A fresh callback defeats CodeViewer's memoisation. Ordinary source
-          // files are read-only, so omit the irrelevant change handler.
+          // A fresh callback defeats CodeViewer's memoisation. Editing is opt-in
+          // for every text file; `editable` also excludes history revisions and
+          // truncated reads, whose buffers must never be written back.
           <CodeViewer
-            value={isDoc ? docText : content.content}
+            value={docText}
             language={languageFor(content)}
             path={content.path}
             onMountEditor={onMount}
-            readOnly={!docEditing || Boolean(rev)}
-            onChange={docEditing && !rev ? updateDocDraft : undefined}
+            readOnly={!docEditing || !editable}
+            onChange={docEditing && editable ? (next) => updateDocDraft(content.path, next) : undefined}
           />
         ) : null}
         {!file.loading && !content && !file.error ? (
